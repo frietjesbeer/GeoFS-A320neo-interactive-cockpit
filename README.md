@@ -40,9 +40,6 @@ After GeoFS has loaded, the addon still needs quite some time (often half a minu
 - **GeoFS Headlights (Lights Lite)** or **GeoFS Visuals**: the light switches in the panel switch the headlights, nav, beacon and strobe lights
 - **GEMOD sounds**: APU and seat belt sounds
 
-## Using it together with GeoFS Cockpit
-
-GeoFS Cockpit 1.9.4 and newer contain the same A320neo module. When this addon is installed, GeoFS Cockpit skips its own module automatically, so both can stay installed.
 
 ## Install
 
