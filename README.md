@@ -4,7 +4,7 @@ This addon brings the Airbus A320neo in GeoFS to life: a cold & dark start at th
 
 Open the **A320neo SYSTEMS** panel with the A320 button in the bottom bar.
 
-## ⚠️ Loading takes a while
+##  Loading takes around half a minute
 
 The 2D panel and the startup / shutdown work right away. The 3D cockpit is built automatically after GeoFS has loaded (you can switch that off with "Load the 3D cockpit at start" in the panel options and use **LOAD 3D COCKPIT** instead). Building it takes a while, often half a minute or more, and GeoFS can stutter for a moment. This only happens once per session.
 
