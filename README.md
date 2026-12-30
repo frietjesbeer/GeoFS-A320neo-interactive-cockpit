@@ -1,5 +1,8 @@
 # A32x Pro
 
+<img width="1862" height="987" alt="Screenshot 2026-12-30 at 14 29 33" src="https://github.com/user-attachments/assets/641a5a66-2367-41dc-a1c2-d315f9973ec5" />
+
+
 A32x Pro brings the Airbus A320neo in GeoFS to life. You start cold and dark at the gate and run a real startup and shutdown. You fly with a redrawn 3D cockpit you can click, a working MCDU, ECAM warnings and a proper FMA.
 
 Open the **A320neo SYSTEMS** panel with the A320 button in the bottom bar. The switch just right of that button is **potato mode**.
@@ -22,6 +25,7 @@ The switch next to the A320 button gives more fps when you need it, for example 
 - the lower ECAM refreshes less often
 
 Switch it off and everything goes back to how it was. The same switch is in the panel options.
+
 
 ## What it does
 
