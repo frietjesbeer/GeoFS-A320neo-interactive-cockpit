@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         A320n Cockpit
-// @namespace    kb-geofs-suite
-// @version      2.0.1
-// @description  Airbus A320neo for GeoFS: cold & dark startup / shutdown (2D systems panel in the bottom bar) and a redrawn, clickable 3D cockpit: overhead, pedestal, ECAM lower display, ADIRS alignment, 7-segment displays, engine fan animation.
+// @name         A32x Pro
+// @namespace    a32x-pro
+// @version      3.0.0
+// @description  Airbus A320neo for GeoFS: cold & dark startup / shutdown, a redrawn clickable 3D cockpit (overhead, pedestal, ECAM keys), working MCDU (INIT, PERF, F-PLN editing, DIR TO, FUEL PRED, PROG), ECAM warnings and cautions with chimes, T.O CONFIG test, FMA and V-speeds on the PFD, TRK mode, ISIS, clock and gear lights, and a potato mode for more fps. Needs no other add-on.
 // @match        https://www.geo-fs.com/geofs.php*
 // @match        https://geo-fs.com/geofs.php*
 // @match        https://beta.geo-fs.com/geofs.php*
@@ -13,7 +13,7 @@
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
-// Changelog 2.0.1: the 3D cockpit loads at start by default (switch it off in the panel options). Earlier 2.0.0: everything from the A320neo module of GeoFS Cockpit 1.22.7 - expanded overhead (HYD, FUEL, ELEC, AIR, ADIRS with alignment, anti-ice, probe heat), working lower ECAM (system display) with automatic pages, redrawn pedestal with 7-segment displays (RMP, ATC, rudder trim, FCU, baro), PFD / ND alignment screens, engine fan animation, pedestal colour setting, panel and night-lighting fixes. Earlier 1.0.1: 3D pedestal: ENG MASTER levers and the MODE SEL knob move with the switches, thrust levers follow the quadrant also during engine start / shutdown. Earlier 1.0.0: the A320neo part of GeoFS Cockpit 1.9.3 as a separate script (2D startup panel with its own bar button, 3D overhead panel).
+// Changelog 3.0.0: renamed to A32x Pro and brought up to date: MCDU (INIT, PERF, F-PLN editing, DIR TO, FUEL PRED, PROG), ECAM warnings and cautions with chimes, T.O CONFIG, FMA and V-speeds on the PFD, TRK mode, ISIS, clock, gear lights, parking brake direction; COM 122.800 / 122.950 and squawk 2000; needs and reads no other add-on; potato mode switch in the bottom bar.
 
 (function () {
     'use strict';
@@ -279,21 +279,21 @@
     const A320_ICON = `<svg viewBox="0 0 64 64" aria-hidden="true"><g fill="#000"><path d="M32 3c2.3 0 3.3 3.6 3.3 8.4v13.9l23.2 13.3v5.6l-23.2-6.6v13.3l6.5 4.6v4.3L32 57.1 22.2 59.8v-4.3l6.5-4.6V37.6L5.5 44.2v-5.6l23.2-13.3V11.4C28.7 6.6 29.7 3 32 3z"/></g></svg>`;
     const KXC = {
         register(it) {
-            const btn = KX.barButton({ id: 'kxa-barbtn', order: 6, title: 'A320neo systems', icon: A320_ICON, onClick: () => {
+            const btn = KX.barButton({ id: 'kxa-barbtn', order: 6, title: 'A32x Pro', icon: A320_ICON, onClick: () => {
                 let ok = false; try { ok = !it.available || it.available(); } catch (e) { /* not ready */ }
-                if (!ok) { btn.title = 'A320neo systems — ' + (it.missing ? it.missing() : 'loading…'); return; }
+                if (!ok) { btn.title = 'A32x Pro — ' + (it.missing ? it.missing() : 'loading…'); return; }
                 it.toggle();
             } });
-            btn.title = 'A320neo systems';
+            btn.title = 'A32x Pro';
             setInterval(() => { try { btn.classList.toggle('kx-on', !!it.isOpen()); } catch (e) { /* ignore */ } }, 400);
         }
     };
 
     // ==================== A320neo systems: startup / shutdown (2D panel) ====================
     (function () {
-        const OPT_KEY = 'kxc.a320sys.opt.v1';
-        const POS_KEY = 'kxc.a320sys.pos';
-        const opt = Object.assign({ enabled: true, allowE: false, coldDark: true, gemod: true, auto3d: true, binds: {}, pedTint: [1, 1, 1] }, (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY)) || {}; } catch (e) { return {}; } })());
+        const OPT_KEY = 'a32xpro.opt.v1';
+        const POS_KEY = 'a32xpro.pos';
+        const opt = Object.assign({ enabled: true, allowE: false, coldDark: true, gemod: false, ecamSnd: true, potato: false, auto3d: true, binds: {}, pedTint: [1, 1, 1] }, (() => { try { return JSON.parse(localStorage.getItem(OPT_KEY)) || {}; } catch (e) { return {}; } })());
         const pedTint = () => (Array.isArray(opt.pedTint) && opt.pedTint.length === 3 && opt.pedTint.every(x => isFinite(x)) ? opt.pedTint : [1, 1, 1]);
         const saveOpt = () => { try { localStorage.setItem(OPT_KEY, JSON.stringify(opt)); } catch (e) { /* ignore */ } };
 
@@ -443,8 +443,8 @@
                 M.__kx = false;
             }
         }
-        const ECOL = { g: '#00ff08', c: '#00fffc', a: '#ff9a00' };
-        const ECLS = { '#00fffc': 'c', '#ff9a00': 'a' };
+        const ECOL = { g: '#00ff08', c: '#00fffc', a: '#ff9a00', r: '#ff2d1f' };
+        const ECLS = { '#00fffc': 'c', '#ff9a00': 'a', '#ff2d1f': 'r' };
         function memoLines() {           // the same lines (and colours) the cockpit ECAM shows
             const M = ecamMemo(), v = V(), out = [];
             if (!M) return out;
@@ -535,16 +535,149 @@
             g.restore();
             return 1;
         }
+        // upper ECAM: GeoFS writes an amber "XX" after FOB. Find it once (amber pixels in the lower left part of the page)
+        // and write the fuel on board there in green, as on the real E/WD.
+        const FOB = { box: null, tries: 0 };
+        function fobOverlay(r) {
+            const cv = r && r.canvasAPI; if (!cv || screenOf(cv) !== '3d-ECAM-N1') return;
+            const g = cv.context, w = cv.width, h = cv.height;
+            if (!FOB.box || FOB.w !== w) {
+                if (FOB.tries > 400) return;
+                FOB.tries++;
+                const x0 = Math.round(w * 0.12), y0 = Math.round(h * 0.5), x1 = Math.round(w * 0.6), y1 = Math.round(h * 0.82);
+                const d = g.getImageData(x0, y0, x1 - x0, y1 - y0).data, W2 = x1 - x0;
+                let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, n = 0;
+                for (let y = 0; y < y1 - y0; y++) for (let x = 0; x < W2; x++) {
+                    const j = (y * W2 + x) * 4, R = d[j], G2 = d[j + 1], B = d[j + 2];
+                    if (R > 180 && G2 > 90 && G2 < 200 && B < 80 && R - G2 > 50) { n++; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+                }
+                const bw = bx1 - bx0, bh = by1 - by0;
+                if (n < 12 || bw < 6 || bh < 5 || bw > w * 0.2 || bh > h * 0.08) return;
+                FOB.box = [x0 + bx0, y0 + by0, bw + 1, bh + 1]; FOB.w = w;
+            }
+            const [bx, by, bw, bh] = FOB.box;
+            const kg = Math.round(sdFob() / 10) * 10;
+            g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+            g.fillStyle = '#000'; g.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+            g.fillStyle = '#00ff00'; g.textAlign = 'right'; g.textBaseline = 'bottom';
+            g.font = 'bold ' + Math.round(bh * 1.35) + 'px Arial';
+            g.fillText(String(kg), bx + bw + 2, by + bh + 1);
+            g.restore();
+        }
+        // PFD: V-speeds and retraction speeds from the MCDU on GeoFS's speed tape (3.2 px per kt, the current speed at
+        // y 245, tape from y 110 to 380, its right edge near x 76), and LVR CLB in the first FMA column at the thrust
+        // reduction altitude of PERF TAKE OFF
+        const PFDK = {};
+        function pfdSpeeds(r) {
+            const cv = r && r.canvasAPI, n = screenOf(cv); if (n !== '3d-PFD' && n !== '3d-PFD2') return;
+            const v = V(), kias = num(v.kias, 0);
+            const sk = PFDK[n] = PFDK[n] == null ? kias : PFDK[n] + (kias - PFDK[n]) * 0.1;   // as smooth as GeoFS's tape
+            const g = cv.context, yOf = sp => 245 - (sp - sk) * 3.2, inTape = y => y > 114 && y < 376;
+            const gnd = onGround(), agl = num(v.haglFeet, 0);
+            g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+            try { g.save(); pfdFma(g); g.restore(); } catch (e) { /* ignore */ }
+            g.lineWidth = 2.5; g.textBaseline = 'middle';
+            if (gnd || (FM.ph === 0 && agl < 100)) {
+                if (FM.v1 != null) {
+                    const y = yOf(FM.v1);
+                    if (inTape(y)) { g.fillStyle = CYN; g.font = 'bold 21px Arial'; g.textAlign = 'left'; g.fillText('1', 80, y + 1); }
+                    else if (y <= 114 && sk < FM.v1) { g.fillStyle = CYN; g.font = 'bold 18px Arial'; g.textAlign = 'center'; g.fillText(String(FM.v1), 44, 99); }
+                }
+                if (FM.vr != null) { const y = yOf(FM.vr); if (inTape(y)) { g.strokeStyle = CYN; g.beginPath(); g.arc(85, y, 5, 0, 2 * Math.PI); g.stroke(); } }
+                if (FM.v2 != null) { const y = yOf(FM.v2); if (inTape(y)) { g.fillStyle = '#ff40ff'; g.beginPath(); g.moveTo(77, y); g.lineTo(93, y - 8); g.lineTo(93, y + 8); g.closePath(); g.fill(); } }
+            } else {
+                // by flap lever: green dot in CONF 0, S in CONF 1, F in CONF 2 and 3
+                const conf = Math.round(num(v.flapsPositionRatio, 0) * 4), w = mcGw();
+                const mk = conf === 0 ? ['O', mcO(w)] : conf === 1 ? ['S', mcS(w)] : conf <= 3 ? ['F', mcF(w)] : null;
+                if (mk) {
+                    const y = yOf(mk[1]);
+                    if (inTape(y)) { g.fillStyle = g.strokeStyle = GRN; if (mk[0] === 'O') { g.beginPath(); g.arc(85, y, 5, 0, 2 * Math.PI); g.stroke(); } else { g.font = 'bold 19px Arial'; g.textAlign = 'left'; g.fillText(mk[0], 80, y + 1); } }
+                }
+                // thrust reduction: LVR CLB flashes until the thrust levers come back
+                const thr = FM.thrRed != null ? FM.thrRed : 1500;
+                if (FM.ph === 0 && agl >= thr && num(v.throttle, 0) > 0.85 && Math.floor(performance.now() / 500) % 2 === 0) {
+                    g.fillStyle = '#000'; g.fillRect(3, 6, 108, 28); g.fillStyle = WHT; g.font = 'bold 18px Arial'; g.textAlign = 'center'; g.fillText('LVR CLB', 57, 21);
+                }
+            }
+            g.restore();
+        }
+        // PFD flight mode annunciator: five columns over GeoFS's own FMA (thrust, vertical, lateral, approach, AP / FD /
+        // A/THR). Read from the GeoFS autopilot, the throttle and the MCDU; a mode that just changed gets a white box
+        // for 10 seconds. Columns measured on GeoFS's PFD canvas: separators at x 117, 224, 338, 437, rows at y 16 / 38 / 58.
+        const FMA_X = [0, 117, 224, 338, 437, 512], FMA_Y = [17, 39, 59], FMA_MEM = { last: ['', '', '', '', ''], t: [0, 0, 0, 0, 0] };
+        function fmaModes() {
+            const v = V(), now = performance.now();
+            let ap = null; try { ap = G().autopilot; } catch (e) { /* ignore */ }
+            const on = !!(ap && ap.on), val = (ap && ap.values) || {};
+            const gnd = onGround(), thr = num(v.throttle, 0), alt = num(v.altitude, 0), agl = num(v.haglFeet, 0);
+            const tgtAlt = num(+val.altitude, NaN), vsSel = val.verticalSpeed != null && val.verticalSpeed !== '' && isFinite(+val.verticalSpeed) && Math.abs(+val.verticalSpeed) > 0;
+            const mach = ap && ap.speedMode === 'mach';
+            let ils = false; try { const u = G().nav.currentNAVUnit, n = u && u.navaid; ils = !!(n && /ILS|LOC/i.test(String(n.type || ''))); } catch (e) { /* ignore */ }
+            const navMode = on && ap && /NAV/i.test(String(ap.mode || ''));
+            // column 1: thrust
+            let c1 = ['', 'G'], c1b = null;
+            if (thr > 0.95 && (gnd || agl < (FM.acc != null ? FM.acc : 1500) + 500)) c1 = [FM.flex != null && thr < 0.99 ? 'MAN FLX' : 'MAN TOGA', 'W'];
+            else if (on && isFinite(+val.speed) && +val.speed > 0) c1 = [mach ? 'MACH' : 'SPEED', 'G'];
+            if (c1[0] === 'MAN FLX' && FM.flex != null) c1b = ['+' + FM.flex, 'C'];
+            // column 2: vertical
+            let c2 = ['', 'G'], c2b = null;
+            if (!on && (gnd || FM.ph === 0) && FM.v2 != null) c2 = ['SRS', 'G'];
+            else if (on) {
+                const ils2 = navMode && ils && FM.ph >= 3;
+                if (ils2 && agl < 4000) c2 = ['G/S', 'G'];
+                else if (vsSel) c2 = ['V/S ' + (+val.verticalSpeed > 0 ? '+' : '') + Math.round(+val.verticalSpeed / 100) * 100, 'G'];
+                else if (isFinite(tgtAlt) && Math.abs(tgtAlt - alt) < 250) c2 = [FM.crz != null && Math.abs(alt - FM.crz * 100) < 300 ? 'ALT CRZ' : 'ALT', 'G'];
+                else if (isFinite(tgtAlt)) c2 = [tgtAlt > alt ? 'OP CLB' : 'OP DES', 'G'];
+                if (isFinite(tgtAlt) && Math.abs(tgtAlt - alt) >= 250 && c2[0] !== 'G/S') c2b = ['ALT', 'C'];
+                if (ils2 && agl >= 4000) c2b = ['G/S', 'C'];
+            }
+            // column 3: lateral
+            let c3 = ['', 'G'], c3b = null;
+            if (gnd && thr > 0.6) c3 = ['RWY', 'G'];
+            else if (!on && FM.ph === 0 && !gnd && agl < 1500) c3 = ['RWY TRK', 'G'];
+            else if (on) { c3 = navMode ? [ils ? 'LOC' : 'NAV', 'G'] : [TRK.on ? 'TRK' : 'HDG', 'G']; if (!navMode && mcFpl().length > 1) c3b = ['NAV', 'C']; }
+            // column 4: approach capability and minimums
+            let c4 = ['', 'W'], c4c = null;
+            if (FM.ph >= 3 && ils) c4 = ['CAT 1', 'W'];
+            if (FM.ph >= 3 && FM.baro != null) c4c = ['BARO ' + FM.baro, 'W']; else if (FM.ph >= 3 && FM.radio != null && FM.radio !== 'NO') c4c = ['RADIO ' + FM.radio, 'W'];
+            // column 5: engagement status
+            const c5 = [on ? ['AP1', 'W'] : null, ['1FD2', 'W'], on && isFinite(+val.speed) && +val.speed > 0 ? ['A/THR', 'W'] : (c1[0].startsWith('MAN') ? ['A/THR', 'C'] : null)];
+            return { cols: [[c1, c1b, null], [c2, c2b, null], [c3, c3b, null], [c4, null, c4c], c5], now };
+        }
+        function pfdFma(g) {
+            const M = fmaModes(), now = M.now;
+            g.fillStyle = '#000'; g.fillRect(0, 0, 512, 68);
+            g.strokeStyle = '#e8e8e8'; g.lineWidth = 2; [1, 2, 3, 4].forEach(i => { g.beginPath(); g.moveTo(FMA_X[i], 2); g.lineTo(FMA_X[i], 66); g.stroke(); });
+            g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 17px Arial';
+            M.cols.forEach((col, ci) => {
+                const cx = (FMA_X[ci] + FMA_X[ci + 1]) / 2, top = col[0] ? col[0][0] : '';
+                if (top !== FMA_MEM.last[ci]) { FMA_MEM.last[ci] = top; FMA_MEM.t[ci] = top ? now : 0; }
+                col.forEach((it, ri) => {
+                    if (!it || !it[0]) return;
+                    g.fillStyle = it[1] === 'G' ? GRN : it[1] === 'C' ? CYN : it[1] === 'A' ? '#ffa31a' : WHT;
+                    g.fillText(it[0], cx, FMA_Y[ri]);
+                    if (ri === 0 && ci < 4 && FMA_MEM.t[ci] && now - FMA_MEM.t[ci] < 10000) {
+                        const w = g.measureText(it[0]).width + 10; g.strokeStyle = WHT; g.lineWidth = 1.5; g.strokeRect(cx - w / 2, FMA_Y[0] - 11, w, 22);
+                    }
+                });
+            });
+        }
         function hookRenderers() {
             const R = W.instruments && W.instruments.renderers; if (!R) return;
             Object.keys(R).forEach(k => {
                 const f = R[k];
-                if (typeof f !== 'function' || f.__kxBoot) return;
+                if (typeof f !== 'function') return;
+                // the B777 part of this script wraps the same renderers: look through the whole chain for our own wrapper
+                // (checking only the outer one made both wrap again and again, thousands deep, until the fps sank)
+                let g = f, d = 0, mine = false; while (g && d < 1e5) { if (g.__kxBoot) mine = true; if (!g.__orig) break; g = g.__orig; d++; }
+                if (d > 6) { R[k] = g; mine = false; return hookRenderers(); }   // a chain from an older version: back to GeoFS's own and wrap once
+                if (mine) return;
                 const w = function (r) {
                     const b = bootDraw(r); if (b === 1) return;
                     if (active()) writeSim();
                     const res = f.apply(this, arguments);
                     if (b === 2) { try { const cv = r.canvasAPI; pfdAlignOverlay(cv.context, cv.width, cv.height); } catch (e) { } }
+                    if (b === 0 && active()) { try { fobOverlay(r); } catch (e) { } try { pfdSpeeds(r); } catch (e) { } }
                     return res;
                 };
                 w.__kxBoot = true; w.__orig = f;
@@ -614,7 +747,24 @@
             });
         }
 
-        function syncGemod() { }
+        // ---------------------------------------------------------------- GEMOD sounds: APU and seat belt sign follow our switches
+        let geT = 0, geBelt = null;
+        function syncGemod() {
+            if (!opt.gemod) return;
+            const now = performance.now(); if (now - geT < 600) return;
+            const s = S.sw, a = S.apu;
+            const apuB = document.getElementById('gemod-apu'), beltB = document.getElementById('gemod-seatbelt');
+            if (apuB) {
+                const want = a.starting || a.avail || (a.cool > 0 && a.n > 1), st = W._GE_apuState;
+                if ((want && st === 'off') || (!want && st === 'on')) { apuB.click(); geT = now; }
+            }
+            if (beltB && typeof W._GE_seatbeltOn === 'boolean') {
+                if (geBelt !== null && W._GE_seatbeltOn !== geBelt) s.belts = W._GE_seatbeltOn;   // switched in the GEMOD panel
+                const want = s.belts && power.dc;
+                if (W._GE_seatbeltOn !== want) { beltB.click(); geT = now; }
+                geBelt = W._GE_seatbeltOn;
+            }
+        }
 
         // ---------------------------------------------------------------- hardware: ENG MASTER switches bound in GeoFS
         // GeoFS button binds setEngineLeft / Right (and 1 / 2) move our ENG MASTER switches instead of starting the engine.
@@ -791,7 +941,8 @@
 
             // displays: self test when AC power comes on (not when the aircraft loads with power already on)
             pushStatus();
-            syncGemod();
+            try { ecTick(); } catch (e) { /* ignore */ }
+            try { trkTick(); } catch (e) { /* ignore */ }
             hookSetters();
 
             if (S.prevAc === false && power.ac) startBoot();
@@ -830,6 +981,7 @@
         function memos() { return power.ac ? memoLines() : statusLines(); }
         function statusLines() {
             const s = S.sw, a = S.apu, out = [];
+            try { out.push(...ecLines()); } catch (e) { /* ignore */ }
             if (!power.dc) out.push(['ELEC: NO POWER', 'a']);
             else if (!power.ac) out.push(['ELEC: BATTERY ONLY', 'a']);
             if (a.starting) out.push(['APU START', 'c']);
@@ -862,7 +1014,7 @@
 #kxs-panel .kxs-seg button{all:unset;cursor:pointer;padding:3px 8px;font:700 9px Arial,Helvetica,sans-serif;color:#c9ced4;background:#20242a}
 #kxs-panel .kxs-seg button.sel{background:#23445a;color:#fff}
 #kxs-panel .kxs-memo{background:#03070a;border:1px solid #2a3138;border-radius:4px;padding:5px 7px;min-height:76px;font:10.5px/1.45 monospace}
-#kxs-panel .kxs-memo .g{color:#4dff6a}#kxs-panel .kxs-memo .a{color:#ffb000}#kxs-panel .kxs-memo .c{color:#5fc8ff}
+#kxs-panel .kxs-memo .g{color:#4dff6a}#kxs-panel .kxs-memo .a{color:#ffb000}#kxs-panel .kxs-memo .c{color:#5fc8ff}#kxs-panel .kxs-memo .r{color:#ff4b3a}
 #kxs-panel .kxs-num{font:10px/1.5 monospace;color:#9fe8b8}
 #kxs-panel .kxs-num i{font-style:normal;color:#8d949d}
 `;
@@ -905,6 +1057,8 @@
         g = sec(c1, 'ADIRS');
         [0, 1, 2].forEach(k => pb(g, 'IR ' + (k + 1), () => { const m = S.sw.adirs[k]; return m === 'OFF' ? ['OFF', 'off'] : (m === 'NAV' ? irNav(k) : irAtt(k)) ? [m, 'on'] : ['ALIGN', 'avail']; },
             () => { const o = ['OFF', 'NAV', 'ATT'], s = S.sw.adirs; s[k] = o[(o.indexOf(s[k]) + 1) % 3]; }));
+        g = sec(c1, 'FCU');
+        pb(g, 'HDG-V/S TRK-FPA', () => { try { return TRK.on ? ['TRK-FPA', 'on'] : ['HDG-V/S', '']; } catch (e) { return ['', '']; } }, () => trkToggle());
         g = sec(c1, 'APU');
         pb(g, 'MASTER SW', () => (S.sw.apuMaster ? ['ON', 'on'] : ['', '']), toggle('apuMaster'));
         pb(g, 'START', () => (S.apu.avail ? ['AVAIL', 'avail'] : S.apu.starting || S.apu.startPress ? ['ON', 'on'] : ['', '']), () => { if (S.sw.apuMaster) S.apu.startPress = true; else flash('APU: MASTER SW FIRST'); });
@@ -943,6 +1097,8 @@
             '<div class="kx-row"><label for="kxs-on">Systems on (A320neo)</label><input type="checkbox" class="kx-sw" id="kxs-on"></div>' +
             '<div class="kx-row"><label for="kxs-cd">Cold &amp; dark at the gate</label><input type="checkbox" class="kx-sw" id="kxs-cd"></div>' +
             '<div class="kx-row"><label for="kxs-e">Allow the E key on the ground</label><input type="checkbox" class="kx-sw" id="kxs-e"></div>' +
+            '<div class="kx-row"><label for="kxs-es">ECAM chimes (warnings / cautions)</label><input type="checkbox" class="kx-sw" id="kxs-es"></div>' +
+            '<div class="kx-row"><label for="kxs-fo">Potato mode (more fps)</label><input type="checkbox" class="kx-sw" id="kxs-fo"></div>' +
             '<div class="kx-row"><span class="kx-l">ENG MASTER 1</span><button class="kx-btn kx-key" data-bind="master1"></button></div>' +
             '<div class="kx-row"><span class="kx-l">ENG MASTER 2</span><button class="kx-btn kx-key" data-bind="master2"></button></div>' +
             '<div class="kx-row"><span class="kx-l">MODE SEL CRANK</span><button class="kx-btn kx-key" data-bind="crank"></button></div>' +
@@ -960,10 +1116,17 @@
             render();
         }));
         og.querySelector('[data-a="load3d"]').addEventListener('click', e => { e.preventDefault(); e.currentTarget.blur(); load3dCockpit(); });
-        [['kxs-on', 'enabled'], ['kxs-cd', 'coldDark'], ['kxs-e', 'allowE'], ['kxs-a3', 'auto3d']].forEach(([id, k]) => {
+        [['kxs-on', 'enabled'], ['kxs-cd', 'coldDark'], ['kxs-e', 'allowE'], ['kxs-es', 'ecamSnd'], ['kxs-a3', 'auto3d']].forEach(([id, k]) => {
             const el = og.querySelector('#' + id); el.checked = !!opt[k];
             el.addEventListener('change', () => { opt[k] = el.checked; saveOpt(); el.blur(); if (k === 'enabled') S.acId = null; });
         });
+        // potato mode: its own switch here and in the bottom bar
+        {
+            const el = og.querySelector('#kxs-fo');
+            el.checked = !!opt.potato;
+            el.addEventListener('change', () => { potatoSet(el.checked); el.blur(); });
+            W.addEventListener('a32x-potato', () => { el.checked = !!opt.potato; });
+        }
 
         // pedestal colour: a multiplier on the pedestal (and limits placard) paint, set with the sliders below
         g = sec(c2, 'PEDESTAL COLOUR');
@@ -1088,6 +1251,17 @@
             }
             return best;
         }
+        // a click only counts when the cockpit itself is under the pointer: not another model in front of the switch
+        // (a GeoFS display, the yoke / sidestick of another part). One pick per click, not on every mouse move.
+        function hiddenBehind(cx, cy) {
+            try {
+                const sc = G().api.viewer.scene, r = sc.canvas.getBoundingClientRect();
+                const pk = sc.pick(new (CZ().Cartesian2)(cx - r.left, cy - r.top));
+                const prim = pk && pk.primitive, ck = cockpitModel();
+                if (!prim || !ck || prim === ck || prim === SD.prim || prim === PI.prim || MC.some(m => m.prim === prim)) return false;
+                return prim.constructor === ck.constructor;         // another model in the way
+            } catch (e) { return false; }
+        }
         function extClick() { if (power.extAvail || S.sw.ext) S.sw.ext = !S.sw.ext; else flash('EXT PWR: ONLY PARKED ON THE GROUND'); }
         function apuStartClick() { if (S.sw.apuMaster) S.apu.startPress = true; else flash('APU: MASTER SW FIRST'); }
 
@@ -1118,7 +1292,8 @@
             if (e.button !== 0 || !can3d()) return;
             if (e.target && e.target.closest && e.target.closest('button,input,select,textarea,.kx-panel,#kxc-list,.geofs-ui-bottom')) return;
             const h = hotAt(e.clientX, e.clientY);
-            if (!h) return;
+            if (MCK.kbd >= 0 && (!h || !/^mcdu/.test(h.id))) { const k = MCK.kbd; MCK.kbd = -1; MC[k].t = 0; }   // keyboard back to GeoFS
+            if (!h || hiddenBehind(e.clientX, e.clientY)) return;
             e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
             if (e.type === 'pointerdown') {
                 h.act();
@@ -1321,6 +1496,63 @@
         // pedestal spots that kept GeoFS's grey (marked by hand on a top view of the pedestal, top-view coordinates)
         const PED_FIX = [[109, 240, 442, 330], [479, 376, 545, 445], [549, 447, 890, 583], [617, 376, 683, 447], [754, 377, 986, 447], [960, 514, 991, 583],
             [993, 238, 1335, 331], [831, 914, 858, 1105], [594, 914, 625, 1103], [588, 799, 593, 1103], [852, 798, 858, 836]];
+        // the 16-tap neighbourhood the cockpit shader used to sample for every pixel (average, average of the panel-coloured
+        // taps, brightest tap), worked out once per texel: u_flat = [flat paint | average + brightest | panel colour + count].
+        // It runs in a Web Worker, so GeoFS keeps running meanwhile; until it is done the cockpit waits for its paint.
+        function bakeCore(W, H, src, flat) {
+            const out = new Uint8Array(W * H * 3 * 4);
+            out.set(flat, 0);
+            const T = 16, ox = new Int32Array(T), oy = new Int32Array(T), w = new Float32Array(T * 4);
+            for (let i = 0; i < T; i++) {
+                const an = i * 0.392699, r = i % 2 === 0 ? 2.5 : 4.5, dx = Math.cos(an) * r, dy = Math.sin(an) * r;
+                const ix = Math.floor(dx), iy = Math.floor(dy), fx = dx - ix, fy = dy - iy;
+                ox[i] = ix; oy[i] = iy; w[i * 4] = (1 - fx) * (1 - fy); w[i * 4 + 1] = fx * (1 - fy); w[i * 4 + 2] = (1 - fx) * fy; w[i * 4 + 3] = fx * fy;
+            }
+            const B = W * H * 4, P = 2 * W * H * 4, row = W * 4;
+            for (let y = 0; y < H; y++) {
+                const inY = y >= 5 && y < H - 6;
+                for (let x = 0; x < W; x++) {
+                    let br = 0, bg = 0, bb = 0, pr = 0, pg = 0, pb = 0, pn = 0, mx = 0;
+                    const inner = inY && x >= 5 && x < W - 6;
+                    for (let i = 0; i < T; i++) {
+                        let a, b2, c, d;
+                        if (inner) { a = ((y + oy[i]) * W + x + ox[i]) * 4; b2 = a + 4; c = a + row; d = c + 4; }
+                        else {
+                            const x0 = Math.min(W - 1, Math.max(0, x + ox[i])), x1 = Math.min(W - 1, x0 + 1), y0 = Math.min(H - 1, Math.max(0, y + oy[i])), y1 = Math.min(H - 1, y0 + 1);
+                            a = (y0 * W + x0) * 4; b2 = (y0 * W + x1) * 4; c = (y1 * W + x0) * 4; d = (y1 * W + x1) * 4;
+                        }
+                        const w0 = w[i * 4], w1 = w[i * 4 + 1], w2 = w[i * 4 + 2], w3 = w[i * 4 + 3];
+                        const r = src[a] * w0 + src[b2] * w1 + src[c] * w2 + src[d] * w3;
+                        const g = src[a + 1] * w0 + src[b2 + 1] * w1 + src[c + 1] * w2 + src[d + 1] * w3;
+                        const bl = src[a + 2] * w0 + src[b2 + 2] * w1 + src[c + 2] * w2 + src[d + 2] * w3;
+                        br += r; bg += g; bb += bl;
+                        const l = 0.299 * r + 0.587 * g + 0.114 * bl;
+                        if (l > mx) mx = l;
+                        if (l > 71.4 && l < 112.2) { pr += r; pg += g; pb += bl; pn++; }
+                    }
+                    const j = (y * W + x) * 4;
+                    out[B + j] = br / 16; out[B + j + 1] = bg / 16; out[B + j + 2] = bb / 16; out[B + j + 3] = mx;
+                    if (pn) { out[P + j] = pr / pn; out[P + j + 1] = pg / pn; out[P + j + 2] = pb / pn; }
+                    out[P + j + 3] = Math.round(pn / 16 * 255);
+                }
+            }
+            return out;
+        }
+        function bakeNeighbourhood(F) { return bakeCore(F.W, F.H, F.rgba, F.flat); }
+        function startBake(F) {
+            if (F.baking) return;
+            F.baking = true;
+            const t0 = performance.now();
+            const done = out => { F.flatX = out; F.baking = false; console.log('[A320 Systems] cockpit paint prepared in ' + Math.round(performance.now() - t0) + ' ms'); };
+            try {
+                const code = 'const bakeCore = ' + bakeCore.toString() + ';\nonmessage = e => { const d = e.data; const o = bakeCore(d.W, d.H, d.src, d.flat); postMessage(o, [o.buffer]); };';
+                const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+                const wk = new Worker(url);
+                wk.onmessage = e => { done(e.data); wk.terminate(); URL.revokeObjectURL(url); };
+                wk.onerror = () => { wk.terminate(); URL.revokeObjectURL(url); setTimeout(() => done(bakeNeighbourhood(F)), 0); };
+                wk.postMessage({ W: F.W, H: F.H, src: F.rgba.slice(), flat: F.flat.slice() });
+            } catch (e) { setTimeout(() => done(bakeNeighbourhood(F)), 0); }   // no workers here: do it once on the page
+        }
         function flatPanels(AD, faceCells, face, C, G, pedCells) {
             let cx0 = G, cy0 = G, cx1 = -1, cy1 = -1;
             for (const key of faceCells.keys()) { const cx = key % G, cy = Math.floor(key / G); cx0 = Math.min(cx0, cx); cy0 = Math.min(cy0, cy); cx1 = Math.max(cx1, cx); cy1 = Math.max(cy1, cy); }
@@ -1967,6 +2199,10 @@
                 .catch(e => { panelSheet.state = 'failed'; console.warn('[A320 Systems] panel sheets:', e && e.message); });
         }
         function buildShader() {
+            {   // wait for the cockpit paint (prepared in a Web Worker) before building
+                const ov = panelSheet.state === 'ready' && panelSheet.ovl;
+                if (ov && ov.face && !ov.face.flatX) { startBake(ov.face); return null; }
+            }
             const Cesium = CZ(), grid = capGrid();
             const uniforms = {
                 u_e2r: { type: Cesium.UniformType.MAT4, value: new Cesium.Matrix4() },
@@ -2016,7 +2252,7 @@
                 const F = ovl.face;
                 uniforms.u_face = { type: Cesium.UniformType.SAMPLER_2D, value: new Cesium.TextureUniform({ typedArray: F.rgba, width: F.W, height: F.H,
                     minificationFilter: Cesium.TextureMinificationFilter.LINEAR, magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR }) };
-                uniforms.u_flat = { type: Cesium.UniformType.SAMPLER_2D, value: new Cesium.TextureUniform({ typedArray: F.flat, width: F.W, height: F.H,
+                uniforms.u_flat = { type: Cesium.UniformType.SAMPLER_2D, value: new Cesium.TextureUniform({ typedArray: F.flatX, width: F.W, height: F.H * 3,
                     minificationFilter: Cesium.TextureMinificationFilter.LINEAR, magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR }) };
                 const f1 = n => n.toFixed(1);
                 mainGlsl += `
@@ -2041,15 +2277,10 @@
             // neighbourhood: average (smooth paint), panel colour (taps that are neither ink nor dark) and nearby white
             vec2 qc = q + 0.5;
             const vec3 LW = vec3(0.299, 0.587, 0.114);
-            vec3 bl = vec3(0.0), pa = vec3(0.0); float pn = 0.0, mxl = 0.0;
-            for (int i = 0; i < 16; i++) {
-                float an = float(i) * 0.392699;
-                vec3 s = texture(u_face, (qc + vec2(cos(an), sin(an)) * (i % 2 == 0 ? 2.5 : 4.5)) * isz).rgb;
-                bl += s;
-                float sl = dot(s, LW); mxl = max(mxl, sl);
-                if (sl > 0.28 && sl < 0.44) { pa += s; pn += 1.0; }
-            }
-            bl *= 0.0625;
+            // neighbourhood (average, panel colour, brightest tap) baked once into the 2nd and 3rd part of u_flat
+            vec2 fz = vec2(isz.x, isz.y / 3.0);
+            vec4 nb = texture(u_flat, (qc + vec2(0.0, ${f1(F.H)})) * fz), np = texture(u_flat, (qc + vec2(0.0, ${f1(2 * F.H)})) * fz);
+            vec3 bl = nb.rgb, pa = np.rgb; float mxl = nb.a, pn = np.a * 16.0;
             float lum = dot(c, LW);
             float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
             float awl = clamp(fwidth(lum) * 0.4, 0.004, 0.12);
@@ -2060,12 +2291,12 @@
             float flatW = 1.0 - smoothstep(0.02, 0.07, abs(lum - dot(bl, LW)));
             vec3 col = mix(c, bl, flatW);
             if (pn > 2.5) {
-                pa /= pn; kxPanel = pa;
+                kxPanel = pa;
                 // glow around white lines and letters in the old texture: back to the panel colour next to it
                 float halo = smoothstep(0.42, 0.50, mxl) * clamp((lum - dot(pa, LW) - 0.01) / 0.03, 0.0, 1.0) * (1.0 - smoothstep(0.12, 0.25, sat));
                 col = mix(col, pa, halo * (1.0 - wht));
             }
-            vec4 fl = texture(u_flat, qc * isz);
+            vec4 fl = texture(u_flat, qc * fz);
             if (fl.a > 0.02) {
                 // one even paint colour per panel piece
                 float fll = dot(fl.rgb, LW);
@@ -2200,7 +2431,7 @@
             vec2 mv = vec2((p.z + 0.95) * ${(4096 / 1.9).toFixed(4)}, (5.34 - dot(p, vec3(${MAIN_U.map(v => v.toFixed(5)).join(', ')}))) * ${(2026 / 0.94).toFixed(4)});
             float mc = -1.0;
             if (u_dOn > 0.5) {${DSP_MAIN.map(d => `
-                if (mc < 0.0) mc = kxDsp(mv, vec4(${d.box.map(v => v.toFixed(1)).join(', ')}), ${d.n.toFixed(1)}, ${d.dp.toFixed(1)}, ${d.u}, ${d.i.toFixed(1)});`).join('')}
+                if (mc < 0.0) mc = kxDsp(mv, vec4(${d.box.map(v => v.toFixed(1)).join(', ')}), ${d.n.toFixed(1)}, ${d.k === 'spd' ? 'u_dC[3][2] - 1.0' : d.dp.toFixed(1)}, ${d.u}, ${d.i.toFixed(1)});`).join('')}
             }
             if (mc >= 0.0) {
                 vec3 amb = vec3(1.0, 0.5, 0.08);
@@ -2450,7 +2681,7 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             }
         }
         // digits for the pedestal and FCU displays
-        const dsp = { key: '', stby1: '121.500', act2: '121.500', stby2: '122.800' };
+        const dsp = { key: '', stby1: '122.950', act2: '122.800', stby2: '122.950' };
         function freqStr(f) {
             if (!(f > 0)) return '';
             while (f >= 1000) f /= 1000;                  // Hz or kHz to MHz
@@ -2460,26 +2691,33 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             const out = []; for (const ch of String(str)) { if (ch >= '0' && ch <= '9') out.push(+ch); else if (ch === '-') out.push(11); else if (ch === 'L') out.push(12); else if (ch === 'R') out.push(13); else if (ch === ' ') out.push(10); }
             while (out.length < n) out.unshift(10); return out.slice(0, n);
         }
-        // stand-alone version: COM 1 from GeoFS's own radio, squawk 2000
-        const pilotSet = { act: '', stby: '', sq: '' };
-        function readPilotSet() { return pilotSet; }
+        // what the pilot set: COM1 active / stand-by in the AI ATC panel, the squawk typed in the Flightradar panel
+        // (read from their panels at most twice a second)
+        const pilotSet = { t: 0, act: '', stby: '', sq: '' };
+        function readPilotSet() {
+            const now = Date.now(); if (now - pilotSet.t < 500) return pilotSet; pilotSet.t = now;
+            const mhz = v => { const m = String(v || '').match(/1[1-3]\d\.\d{1,3}/); return m ? (+m[0]).toFixed(3) : ''; };
+            try { const c = document.querySelector('#aiatc .com'); pilotSet.act = c ? mhz((c.querySelector('.act') || {}).textContent) : ''; pilotSet.stby = c ? mhz((c.querySelector('input') || {}).value) : ''; } catch (e) { pilotSet.act = pilotSet.stby = ''; }
+            try { const q = String((document.getElementById('sqkInput') || {}).value || '').trim(); pilotSet.sq = /^[0-7]{4}$/.test(q) ? q : ''; } catch (e) { pilotSet.sq = ''; }
+            return pilotSet;
+        }
         function updateDisplays() {
             const on = power.dc ? 1 : 0;
             let act1 = '122.800', sq = '2000';
-            try { const c = G().radio && G().radio.units && G().radio.units.COM1; const f = c && freqStr(c.frequency || c.rawFrequency); if (f) act1 = f; } catch (e) { }
-            const ps = readPilotSet();
+            try { const c = G().radio && G().radio.units && G().radio.units.COM1; const f = c && freqStr(c.frequency || c.rawFrequency); if (f && +f >= 118 && +f < 137) act1 = f; } catch (e) { }
+            const ps = { act: '', stby: '', sq: '' };   // stand-alone: no other add-on panels are read
             if (ps.act) act1 = ps.act;
             const stby1 = ps.stby || dsp.stby1;
             if (ps.sq) sq = ps.sq;
             const rud = ' 00';
-            let qnh = '1013', spd = '---', hdg = '---', alt = '-----', vs = '-----';
+            let mach = false, qnh = '1013', spd = '---', hdg = '---', alt = '-----', vs = '-----';
             try { const v = G().animation.values; if (v.QNH > 800) qnh = String(Math.round(v.QNH)).padStart(4, '0'); } catch (e) { }
             try { const a = G().autopilot && G().autopilot.values;
-                if (a) { if (a.speed > 0) spd = String(Math.round(a.speed)).padStart(3, '0'); hdg = String(Math.round((((a.course || 0) % 360) + 360) % 360)).padStart(3, '0');
+                if (a) { mach = G().autopilot.speedMode === 'mach' && a.speed > 0 && a.speed < 5; if (mach) spd = a.speed.toFixed(2); else if (a.speed > 0) spd = String(Math.round(a.speed)).padStart(3, '0'); hdg = String(Math.round((((a.course || 0) % 360) + 360) % 360)).padStart(3, '0');
                     alt = String(Math.max(0, Math.round((a.altitude || 0) / 100) * 100)).padStart(5, '0');
                     if (a.verticalSpeed) { const n = Math.round(Math.abs(a.verticalSpeed) / 100) * 100; vs = (a.verticalSpeed < 0 ? '-' : ' ') + String(Math.min(9900, n)).padStart(4, '0'); } } } catch (e) { }
-            const act2 = ps.act ? act1 : dsp.act2, stby2 = ps.act ? stby1 : dsp.stby2;
-            const key = [on, act1, stby1, sq, act2, stby2, rud, qnh, spd, hdg, alt, vs].join('|');
+            const act2 = ps.act ? act1 : dsp.act2, stby2 = ps.act ? stby1 : dsp.stby2;    // both RMPs follow the AI ATC panel
+            const key = [on, act1, stby1, sq, act2, stby2, rud, qnh, spd, mach, hdg, alt, vs].join('|');
             if (key === dsp.key && dsp.sh === shader) return; dsp.key = key; dsp.sh = shader;   // a rebuilt shader starts blank
             const Cesium = CZ();
             const A = [...digitsOf(act1, 6), ...digitsOf(stby1, 6), ...digitsOf(sq, 4)];
@@ -2487,7 +2725,7 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             shader.setUniform('u_dA', Cesium.Matrix4.fromColumnMajorArray(A));
             shader.setUniform('u_dB', Cesium.Matrix4.fromColumnMajorArray(B));
             if (shader.uniforms.u_dC) {
-                shader.setUniform('u_dC', Cesium.Matrix4.fromColumnMajorArray([...digitsOf(qnh, 4), ...digitsOf(qnh, 4), ...digitsOf(spd, 3), ...digitsOf(hdg, 3), 10, 10]));
+                shader.setUniform('u_dC', Cesium.Matrix4.fromColumnMajorArray([...digitsOf(qnh, 4), ...digitsOf(qnh, 4), ...digitsOf(spd, 3), ...digitsOf(hdg, 3), mach ? 1 : 0, 10]));   // slot 14: Mach (decimal point after the first digit)
                 shader.setUniform('u_dD', Cesium.Matrix4.fromColumnMajorArray([...digitsOf(alt, 5), ...digitsOf(vs, 5), 10, 10, 10, 10, 10, 10]));
             }
             shader.setUniform('u_dOn', on);
@@ -2498,7 +2736,7 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             if (want && !load3d) { pedestal3d(m); }                          // levers still move without the 3D cockpit
             if (!want || !load3d) { if (m && shader && m.customShader === shader) m.customShader = undefined; return; }
             ensurePanelSheet();
-            if (!shader) { try { shader = buildShader(); BTN.forEach(b => { b.su = b.sl = undefined; }); } catch (e) { shader = null; console.warn('[A320 Systems] shader:', e && e.message); return; } }
+            if (!shader) { try { shader = buildShader(); if (!shader) return; BTN.forEach(b => { b.su = b.sl = undefined; }); } catch (e) { shader = null; console.warn('[A320 Systems] shader:', e && e.message); return; } }
             if (m.customShader !== shader) { m.customShader = shader; if (shaderModel !== m) { shaderModel = m; sharpenCockpit(); } }
             const Cesium = CZ(), cam = G().api.viewer.scene.camera;
             const inv = scratchE2R.inv || (scratchE2R.inv = new Cesium.Matrix4()), e2r = scratchE2R.e2r || (scratchE2R.e2r = new Cesium.Matrix4());
@@ -2558,7 +2796,7 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
                 ok = set('fanBlur' + side, a => { if (a.type === 'hide') { a.value = 'kxFanBlur' + k; delete a.gt; a.lt = 0.5; } }) && ok;
             });
             // the PARK BRK handle turned to the left when set; on the A320 it turns clockwise (to the right)
-            set('parkingBrake', a => { if (a.type === 'rotate' && a.value === 'parkingBrake') a.ratio = Math.abs(a.ratio || 90); });
+            set('parkingBrake', a => { if (a.type === 'rotate' && a.value === 'parkingBrake') a.ratio = Math.abs(a.ratio || 90); });   // checked in the cockpit: +90 turns it clockwise seen from above
             // rudder pedals moved the wrong way in GeoFS's model (right rudder pushed the left pedal forward)
             set('pedalLeftLeft', a => { if (a.type === 'translate' && a.value === 'yaw') a.ratio = Math.abs(a.ratio || 0.1); });
             set('pedalLeftRight', a => { if (a.type === 'translate' && a.value === 'yaw') a.ratio = -Math.abs(a.ratio || 0.1); });
@@ -2601,16 +2839,141 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             ['APU', 504, -0.0504], ['COND', 505, -0.0287], ['DOOR', 505, -0.0075], ['WHEEL', 504, 0.0142], ['F/CTL', 505, 0.0358], ['ALL', 505, 0.0575],
             ['CLR', 548, -0.0504], ['STS', 549, -0.0071], ['RCL', 549, 0.0146], ['CLR', 549, 0.0579]];
         function sdKey(k) {
-            if (k === 'CLR') { SD.page = null; SD.rclUntil = 0; return; }
-            if (k === 'RCL') { SD.rclUntil = performance.now() + 5000; return; }      // the status for 5 seconds
+            if (k === 'CLR') { if (ecClr()) return; SD.page = null; SD.rclUntil = 0; return; }   // first acknowledges warnings / cautions
+            if (k === 'RCL') { SD.rclUntil = performance.now() + 5000; EC.rclUntil = performance.now() + 5000; return; }      // the status and acknowledged alerts for 5 seconds
             if (k === 'ALL') { const i = SD_PAGES.indexOf(SD.page || sdAuto()); SD.page = SD_PAGES[(i + 1) % SD_PAGES.length]; return; }
             SD.page = SD.page === k ? null : k;
             SD.t = 0;
         }
         SDK.forEach(([k, Y, z]) => HOT.push({ id: 'ecam' + k + z, p: [15.12 - Y / 2400, Y < 520 ? (Y < 490 ? 1.1745 : 1.1733) : 1.1722, z], label: 'ECAM ' + k,
             act: () => { sdKey(k); SD.t = 0; }, state: () => (k === 'CLR' ? (SD.page ? 'manual: ' + SD.page : 'auto') : (SD.page === k ? 'SHOWN' : '')) }));
+
+        // ---------------------------------------------------------------- ECAM warnings and cautions
+        // Red warnings and amber cautions from our own systems, Airbus style: title in red / amber, what to do in cyan.
+        // A new warning gives the repetitive chime, a new caution a single chime. ECAM CLR acknowledges (stops the
+        // chime and takes the lines off the E/WD until the fault clears and comes back), RCL shows them again.
+        // T.O CONFIG (ECAM panel) tests the take-off configuration: T.O CONFIG NORMAL or CONFIG warnings.
+        const EC = { seen: new Set(), acked: new Set(), toTest: 0, toBad: [], apWas: false, apOffT: 0, rclUntil: 0, crc: null, list: [] };
+        function ecConf() { return Math.round(num(V().flapsPositionRatio, 0) * 4); }       // 0, 1, 2, 3, 4 (FULL)
+        function ecToProblems() {
+            const v = V(), bad = [], c = ecConf();
+            if (c < 1 || c > 3) bad.push(['CONFIG', 'FLAPS NOT IN T.O CONFIG', 'FLAPS..............SET']);
+            if (num(v.airbrakesPosition, 0) > 0.05) bad.push(['CONFIG', 'SPD BRK NOT RETRACTED', 'SPD BRK.........RETRACT']);
+            if (num(v.parkingBrake, 0) > 0.5) bad.push(['CONFIG', 'PARK BRK ON', 'PARK BRK...........OFF']);
+            return bad;
+        }
+        function ecAlerts() {
+            const v = V(), s = S.sw, out = [], gnd = onGround(), run = [eOn(0), eOn(1)], anyRun = run[0] || run[1];
+            const thr = num(v.throttle, 0), agl = num(v.haglFeet, 0);
+            const W2 = (c, id, title, lines, page) => { if (c) out.push({ id, lvl: 2, title, lines: lines || [], page }); };
+            const W1 = (c, id, title, lines, page) => { if (c) out.push({ id, lvl: 1, title, lines: lines || [], page }); };
+            if (!power.dc) return out;
+            // ---- warnings
+            if (gnd && anyRun && thr > 0.6) ecToProblems().forEach((b, i) => W2(true, 'cfg' + i + b[1], b[0] + ' ' + b[1], [b[2]], 'F/CTL'));
+            if (EC.toTest && performance.now() - EC.toTest < 15000) EC.toBad.forEach((b, i) => W2(true, 'toc' + i + b[1], b[0] + ' ' + b[1], [b[2]], 'F/CTL'));
+            W2(!gnd && agl < 750 && num(v.gearPosition, 0) > 0.5 && (ecConf() >= 3 || (thr < 0.15 && agl < 500)), 'gear', 'L/G GEAR NOT DOWN', ['L/G LEVER..........DOWN'], 'WHEEL');
+            W2(EC.apOffT && performance.now() - EC.apOffT < 6000, 'apoff', 'AUTO FLT AP OFF', [], null);
+            // ---- cautions
+            [0, 1].forEach(k => {
+                const n = k + 1;
+                W1(!gnd && !run[k], 'engoff' + n, 'ENG ' + n + ' SHUT DOWN', ['LAND ASAP'], 'ENG');
+                if (!run[k]) return;
+                W1(!(k ? s.gen2 : s.gen1), 'gen' + n, 'ELEC GEN ' + n + ' OFF', ['GEN ' + n + '........OFF THEN ON'], 'ELEC');
+                W1(!(k ? s.bleed2 : s.bleed1), 'bleed' + n, 'AIR ENG ' + n + ' BLEED OFF', ['ENG ' + n + ' BLEED........ON'], 'BLEED');
+                W1(!(k ? s.pack2 : s.pack1), 'pack' + n, 'AIR PACK ' + n + ' OFF', ['PACK ' + n + '..............ON'], 'BLEED');
+                W1(!(k ? s.pumpsR : s.pumpsL), 'pumps' + n, 'FUEL ' + (k ? 'R' : 'L') + ' TK PUMPS LO PR', [(k ? 'R' : 'L') + ' TK PUMPS........ON'], 'FUEL');
+                W1(!(k ? s.hyd2 : s.hyd1), 'hydp' + n, 'HYD ' + (k ? 'Y' : 'G') + ' ENG ' + n + ' PUMP LO PR', ['ENG ' + n + ' PUMP..........ON'], 'HYD');
+            });
+            if (anyRun) {
+                let h = null; try { h = hydState(); } catch (e) { /* ignore */ }
+                if (h) { W1(!h.g, 'hydg', 'HYD G SYS LO PR', [], 'HYD'); W1(!h.y, 'hydy', 'HYD Y SYS LO PR', [], 'HYD'); W1(power.ac && !h.b, 'hydb', 'HYD B SYS LO PR', ['BLUE ELEC PUMP......ON'], 'HYD'); }
+                [0, 1, 2].forEach(k => W1(!s.adr[k], 'adr' + k, 'NAV ADR ' + (k + 1) + ' FAULT', ['ADR ' + (k + 1) + '..............OFF'], null));
+                W1(!s.bat1 || !s.bat2, 'bat', 'ELEC BAT ' + (!s.bat1 ? '1' : '2') + ' OFF', ['BAT ' + (!s.bat1 ? '1' : '2') + '...............AUTO'], 'ELEC');
+            }
+            W1(!power.ac && !gnd, 'emer', 'ELEC EMER CONFIG', ['LAND ASAP', 'GEN 1+2....OFF THEN ON'], 'ELEC');
+            W1(!gnd && [0, 1, 2].some(k => s.adirs[k] === 'OFF'), 'irs', 'NAV IR NOT ALIGNED', [], null);
+            W1(!gnd && num(v.airbrakesPosition, 0) > 0.5 && thr > 0.5, 'spdbrk', 'F/CTL SPD BRK STILL OUT', ['SPD BRK.........RETRACT'], 'F/CTL');
+            let fob = 99999; try { fob = sdFob(); } catch (e) { /* ignore */ }
+            W1(fob < 1500, 'lofuel', 'FUEL L+R WING TK LO LVL', ['FUEL X FEED..........ON'], 'FUEL');
+            return out;
+        }
+        // memos that only we know about (GeoFS's ECAM has its own for seat belts, lights, ...)
+        function ecMemos() {
+            const v = V(), out = [], gnd = onGround(), now = performance.now();
+            if (EC.toTest && now - EC.toTest < 15000 && !EC.toBad.length) out.push(['T.O CONFIG NORMAL', 'g']);
+            if (num(v.airbrakesArmed, 0) > 0.5) out.push(['GND SPLRS ARMED', 'g']);
+            if (!gnd && num(v.airbrakesPosition, 0) > 0.05) out.push(['SPEED BRK', num(v.throttle, 0) > 0.5 ? 'a' : 'g']);
+            if (!gnd && !S.sw.strobe) out.push(['STROBE LT OFF', 'g']);
+            if (num(v.parkingBrake, 0) > 0.5) out.push(['PARK BRK', gnd ? 'g' : 'a']);
+            if (S.sw.yelPump) out.push(['HYD Y ELEC PUMP', 'g']);
+            if (S.sw.xfeed) out.push(['FUEL X FEED', 'g']);
+            if (S.sw.ramAir) out.push(['RAM AIR ON', 'g']);
+            if (S.sw.wingAI) out.push(['WING A.ICE', 'g']);
+            if (S.sw.eng1AI || S.sw.eng2AI) out.push(['ENG A.ICE', 'g']);
+            return out;
+        }
+        // ---- chimes, made with WebAudio (no sound files)
+        let ecAc = null;
+        function ecAudio() { if (!ecAc) { try { ecAc = new (W.AudioContext || W.webkitAudioContext)(); } catch (e) { ecAc = null; } } if (ecAc && ecAc.state === 'suspended') ecAc.resume().catch(() => {}); return ecAc; }
+        function ecTone(f, t0, dur, vol) {
+            const ac = ecAudio(); if (!ac) return;
+            const o = ac.createOscillator(), g = ac.createGain(), o2 = ac.createOscillator(), g2 = ac.createGain();
+            o.type = 'sine'; o.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * 2.01;
+            const t = ac.currentTime + t0;
+            g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+            g2.gain.setValueAtTime(0.0001, t); g2.gain.exponentialRampToValueAtTime(vol * 0.25, t + 0.01); g2.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.6);
+            o.connect(g).connect(ac.destination); o2.connect(g2).connect(ac.destination);
+            o.start(t); o2.start(t); o.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+        }
+        const ecChime = () => { if (opt.ecamSnd) ecTone(880, 0, 1.1, 0.18); };
+        function ecCrc(on) {          // repetitive chime for warnings, until acknowledged or gone
+            if (on && !EC.crc && opt.ecamSnd) { const beat = () => { ecTone(1046, 0, 0.32, 0.16); ecTone(784, 0.18, 0.32, 0.13); }; beat(); EC.crc = setInterval(beat, 600); }
+            if (!on && EC.crc) { clearInterval(EC.crc); EC.crc = null; }
+        }
+        function ecCavalry() { if (!opt.ecamSnd) return; for (let i = 0; i < 8; i++) ecTone(i % 2 ? 1320 : 1660, i * 0.16, 0.14, 0.12); }
+        function ecTick() {
+            if (!active()) { ecCrc(false); EC.list = []; return; }
+            // autopilot disconnect: red AP OFF and the cavalry charge
+            let ap = false; try { ap = !!G().autopilot.on; } catch (e) { /* ignore */ }
+            if (EC.apWas && !ap) { EC.apOffT = performance.now(); EC.acked.delete('apoff'); EC.seen.delete('apoff'); ecCavalry(); }
+            EC.apWas = ap;
+            const al = ecAlerts(), ids = new Set(al.map(a => a.id));
+            [...EC.seen].forEach(id => { if (!ids.has(id)) { EC.seen.delete(id); EC.acked.delete(id); } });   // cleared faults can come back
+            let newWarn = false, newCaut = false;
+            al.forEach(a => { if (!EC.seen.has(a.id)) { EC.seen.add(a.id); if (a.id !== 'apoff') { if (a.lvl === 2) newWarn = true; else newCaut = true; } } });
+            if (newCaut && !newWarn) ecChime();
+            const warnOpen = al.some(a => a.lvl === 2 && a.id !== 'apoff' && !EC.acked.has(a.id));
+            ecCrc(warnOpen);
+            EC.list = al;
+        }
+        function ecLines() {          // lines for the E/WD memo area: warnings first, then cautions, then our memos
+            const rcl = performance.now() < EC.rclUntil, out = [];
+            const shown = EC.list.filter(a => rcl || !EC.acked.has(a.id)).sort((a, b) => b.lvl - a.lvl);
+            shown.forEach((a, i) => { out.push([a.title, a.lvl === 2 ? 'r' : 'a']); if (i < 2) a.lines.forEach(l => out.push(['  ' + l, 'c'])); });
+            if (rcl && !EC.list.length) out.push(['NORMAL', 'g']);
+            const M = ecamMemo(), own = new Set();
+            if (M) [...(M.left || []), ...(M.right || [])].forEach(it => { if (!it.__kxDyn) own.add(String(it.text).trim().toUpperCase()); });
+            return out.concat(ecMemos().filter(([t]) => !own.has(t.toUpperCase())));
+        }
+        function ecClr() {            // ECAM CLR: acknowledge what is shown; returns true when it did something
+            const open = EC.list.filter(a => !EC.acked.has(a.id));
+            if (!open.length) return false;
+            const top = open.some(a => a.lvl === 2) ? open.filter(a => a.lvl === 2) : open;
+            top.forEach(a => EC.acked.add(a.id));
+            if (!EC.list.some(a => a.lvl === 2 && a.id !== 'apoff' && !EC.acked.has(a.id))) ecCrc(false);
+            return true;
+        }
+        function ecToConfig() {
+            if (!power.dc) return;
+            EC.toTest = performance.now(); EC.toBad = onGround() ? ecToProblems() : [];
+            [...EC.seen].forEach(id => { if (/^toc/.test(id)) { EC.seen.delete(id); EC.acked.delete(id); } });
+        }
+        // T.O CONFIG key on the ECAM control panel (pedestal top view 651, 424)
+        HOT.push({ id: 'ecamToConfig', p: [15.12 - 424 / 2400, 1.1747, 651 / 2400 - 0.30], label: 'ECAM T.O CONFIG', act: ecToConfig,
+            state: () => (EC.toTest && performance.now() - EC.toTest < 15000 ? (EC.toBad.length ? EC.toBad.length + ' CONFIG' : 'NORMAL') : '') });
         function sdAuto() {
             const now = performance.now(), v = V();
+            { const al = EC.list.find(a => a.page && !EC.acked.has(a.id)); if (al) return al.page; }   // the page of an open warning / caution
             if (S.apu.starting || (S.apu.avail && now - (S.apu.availT || 0) < 10000)) return 'APU';
             if (S.eng.some(e => e.ph === 'start' || e.starting)) return 'ENG';
             const run = eOn(0) || eOn(1), ground = onGround(), agl = num(v.haglFeet, 0);
@@ -2667,7 +3030,7 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             const now = performance.now();
             // about 30 times a second: redraw the canvas and copy it into the texture the material already has (a new
             // texture per frame would be slow); until that texture exists, fall back to swapping canvases
-            if (now - SD.t > 33) {
+            if (now - SD.t > (FOCUS.on ? 66 : 33)) {
                 SD.t = now;
                 const tex = SD.mat && SD.mat._textures && SD.mat._textures.image;
                 if (tex && tex.copyFrom && tex.width === SD.cv[0].width && tex.height === SD.cv[0].height) {
@@ -2676,6 +3039,846 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
                 } else if (now - (SD.tSwap || 0) > 250) { SD.tSwap = now; SD.flip ^= 1; sdDraw(SD.cv[SD.flip]); SD.mat.uniforms.image = SD.cv[SD.flip]; }
             }
         }
+
+        // ---------------------------------------------------------------- MCDU (pedestal)
+        // Both MCDU screens get an own display, like the lower ECAM: a canvas on a quad over the screen glass, drawn in
+        // Airbus style (24 columns, 14 lines: title, six label / data pairs next to the line select keys, scratchpad).
+        // Every MCDU key in the 3D cockpit is a click point. After a click that MCDU also takes the keyboard (letters,
+        // digits, / . - +, space, Backspace = CLR, arrows = slew keys) until you click elsewhere or press Esc.
+        // Measured on the model (pedestal top view): screen 164..398 x 269..490, MCDU 2 lies 882 further right.
+        const MC_SCR = [164, 269, 398, 490], MC_DX = 882, MC_W = 480, MC_H = 454;
+        const mcH = Y => 1.1809 - 6.88e-5 * (Y - 280) + 0.0006;           // height of the screen glass
+        const mcK = Y => 1.1680 - 6.9e-5 * (Y - 520) + 0.003;             // height of the key tops
+        const mcP = (X, Y, h) => [15.12 - Y / 2400, h, X / 2400 - 0.30];
+        // pedestal Y of each of the 14 lines: title, label / data for LSK 1..6 (keys at 316 + 30 k), scratchpad
+        const MC_ROWY = [283].concat(...[0, 1, 2, 3, 4, 5].map(k => [303 + 30 * k, 316 + 30 * k]), [482]);
+        const MC_SPECIAL = { 'RAD~NAV': 'RADNAV', 'FUEL~PRED': 'FUEL', 'SEC~F-PLN': 'SEC', 'ATC~COMM': 'ATC', 'MCDU~MENU': 'MENU', 'AIR~PORT': 'AIRPORT', 'OVFY~Δ': 'OVFY', 'F-PLN': 'FPLN' };
+        const FM = {
+            from: '', to: '', altn: '', flt: '', ci: null, crz: null, crzT: null, tropo: null,
+            zfw: null, zfwcg: null, block: null, taxi: null,
+            v1: null, vr: null, v2: null, flaps: null, ths: '', flex: null, transAlt: null, thrRed: null, acc: null, eoAcc: null,
+            qnh: null, appT: null, wind: '', vapp: null, baro: null, radio: null, ldgConf: 'FULL', transFL: null, ph: 0, wasAir: false
+        };
+        const MC = [0, 1].map(i => ({ i, page: 'STATUS', sub: 0, sp: '', msg: '', brt: 1, cv: null, mat: null, prim: null, model: null, t: 0, ver: 0 }));
+        const MCK = { kbd: -1 };
+        W.__kxFM = FM;                                                     // the FM data, for other parts of the cockpit later
+
+        // ---- values from GeoFS and the other addons
+        function mcGw() {               // gross weight in tonnes: zero fuel weight (INIT B, else GeoFS Physics weight factor) + fuel on board
+            if (FM.zfw != null) return FM.zfw + sdFob() / 1000;
+            let wm = 1; try { const X = null; if (X && isFinite(X.mult) && X.mult > 0) wm = X.mult; } catch (e) { /* ignore */ }
+            return (48700 * wm + sdFob()) / 1000;
+        }
+        function mcZfwSug() { let wm = 1; try { const X = null; if (X && isFinite(X.mult) && X.mult > 0) wm = X.mult; } catch (e) { /* ignore */ } return 48.7 * wm; }
+        const mcTaxi = () => (FM.taxi != null ? FM.taxi : 0.2);
+        function mcTow() { return FM.zfw != null && FM.block != null ? FM.zfw + FM.block - mcTaxi() : mcGw(); }
+        // speeds (kt) from a weight in tonnes: rules of thumb for the A320, not the real FM tables
+        const mcF = t => Math.round(t + 76), mcS = t => Math.round(t + 117), mcO = t => Math.round(2 * t + 85);
+        function mcVsug(t) { const c = FM.flaps || 1, v2 = Math.round(135 + (t - 60) * 1.6 - [0, 0, 4, 7][c]); return { v2, vr: v2 - 4, v1: v2 - 6 }; }
+        const mcVls = t => Math.round(0.75 * t + 80 + (FM.ldgConf === 'FULL' ? 0 : 4));
+        const mcIsa = fl => Math.max(-56.5, 15 - 1.98 * fl / 10);
+        const mcTrans = () => (FM.transAlt != null ? FM.transAlt : /^EH/.test(FM.from) ? 3000 : 5000);
+        function mcFpl() { try { return (G().flightPlan && G().flightPlan.waypointArray) || []; } catch (e) { return []; } }
+        // waypoint altitudes in GeoFS's plan can be numbers or text such as "FL120"
+        function altFt(a) { if (a == null || a === '') return 0; if (typeof a === 'number') return a > 0 ? a : 0; const t = String(a).trim().toUpperCase(); const r = /^FL\s*(\d+)$/.exec(t); return r ? +r[1] * 100 : (parseFloat(t) > 0 ? parseFloat(t) : 0); }
+        // ---- editing GeoFS's flight plan from the MCDU: points from GeoFS's own fixes, navaids and airports
+        let NAVX = null, wpSeq = 0;
+        function navByIdent(id) {
+            if (!NAVX) {
+                const mp = new Map();
+                try { const n = G().nav.navaids; for (const k in n) { const a = n[k]; if (!a || !a.ident) continue; const key = String(a.ident).toUpperCase(); if (!mp.has(key)) mp.set(key, []); mp.get(key).push(a); } } catch (e) { /* ignore */ }
+                if (mp.size) NAVX = mp; else return [];
+            }
+            return NAVX.get(id) || [];
+        }
+        function findPoint(id, near) {
+            const c = [];
+            try { const f = G().nav.fixes; if (!f) G().nav.loadFixes(); else (f[id] || []).forEach(q => c.push({ ident: id, p: [+q[0], +q[1]] })); } catch (e) { /* ignore */ }
+            navByIdent(id).forEach(a => c.push({ ident: id, p: [+a.lat, +a.lon] }));
+            const ap = apt(id); if (ap) c.push({ ident: id, p: ap });
+            const ok = c.filter(x => isFinite(x.p[0]) && isFinite(x.p[1])); if (!ok.length) return null;
+            const ref = near || [num(V().latitude, 0), num(V().longitude, 0)];
+            ok.sort((a, b) => gcNm(ref, a.p) - gcNm(ref, b.p)); return ok[0];
+        }
+        function fpEdit(fn) { try { const fp = G().flightPlan; const r = fn(fp, fp.waypointArray); fp.refreshWaypoints(); return r === undefined ? true : r; } catch (e) { console.warn('[A320 Systems] F-PLN edit:', e && e.message); return false; } }
+        const newWp = (pt, type) => ({ id: 'kx' + Date.now().toString(36) + (wpSeq++), ident: pt.ident, lat: pt.p[0], lon: pt.p[1], type: type || 'FIX', distance: '', track: '', alt: '', spd: '' });
+        // FROM / TO of INIT as departure and destination of GeoFS's plan
+        function fpSetEnds() {
+            const a = apt(FM.from), b = apt(FM.to); if (!a || !b) return;
+            fpEdit((fp, arr) => {
+                const d = arr.length && arr[0].type === 'DPT' ? arr[0] : null;
+                if (d) Object.assign(d, { ident: FM.from, lat: a[0], lon: a[1] }); else arr.unshift(Object.assign(newWp({ ident: FM.from, p: a }, 'DPT'), { alt: 0 }));
+                const e = arr.length > 1 && arr[arr.length - 1].type === 'DST' ? arr[arr.length - 1] : null;
+                if (e) Object.assign(e, { ident: FM.to, lat: b[0], lon: b[1] }); else arr.push(Object.assign(newWp({ ident: FM.to, p: b }, 'DST'), { alt: 0 }));
+            });
+        }
+        // airports from GeoFS's own list (ICAO -> [lat, lon]); null when GeoFS doesn't know it
+        function apt(id) { try { const a = G().mainAirportList; const p = a && a[id]; return p && isFinite(+p[0]) ? [+p[0], +p[1]] : null; } catch (e) { return null; } }
+        const aptKnown = id => { try { return !G().mainAirportList || !!apt(id); } catch (e) { return true; } };
+        const RAD = Math.PI / 180;
+        function gcNm(a, b) { const f1 = a[0] * RAD, f2 = b[0] * RAD, dl = (b[1] - a[1]) * RAD; const h = Math.sin((f2 - f1) / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin(dl / 2) ** 2; return 2 * 3440.065 * Math.asin(Math.min(1, Math.sqrt(h))); }
+        function gcCrs(a, b) { const f1 = a[0] * RAD, f2 = b[0] * RAD, dl = (b[1] - a[1]) * RAD; return (Math.atan2(Math.sin(dl) * Math.cos(f2), Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)) / RAD + 360) % 360; }
+        // the route: GeoFS's flight plan, with the FROM / TO airports of INIT added at the ends when they are missing
+        function mcRoute() {
+            let fp = null; try { fp = G().flightPlan; } catch (e) { /* ignore */ }
+            const arr = mcFpl(), list = [];
+            arr.forEach(w => { if (w && isFinite(+w.lat) && isFinite(+w.lon)) list.push({ ident: String(w.ident || w.id || 'WPT').toUpperCase().slice(0, 7), p: [+w.lat, +w.lon], alt: altFt(w.alt), spd: +w.spd || 0, src: w }); });
+            const A = id => { const q = apt(id); return q ? { ident: id, p: q, alt: 0, spd: 0, apt: true } : null; };
+            let act = list.findIndex(x => fp && x.src === fp.trackedWaypoint);
+            if (FM.from) { const a = A(FM.from); if (a && (!list.length || list[0].ident !== FM.from)) { list.unshift(a); if (act >= 0) act++; } }
+            if (FM.to) { const a = A(FM.to); if (a && (!list.length || list[list.length - 1].ident !== FM.to)) list.push(a); }
+            for (let i = 1; i < list.length; i++) { list[i].dist = gcNm(list[i - 1].p, list[i].p); list[i].crs = gcCrs(list[i - 1].p, list[i].p); }
+            if (act < 0) act = list.length > 1 ? 1 : 0;
+            const v = V(), me = [num(v.latitude, NaN), num(v.longitude, NaN)], air = !onGround() && isFinite(me[0]);
+            // distance to go to every point: on the ground the whole route, in the air from the aircraft via the active point
+            let d = 0;
+            list.forEach((x, i) => {
+                if (air) { if (i < act) { x.togo = null; return; } d += i === act ? gcNm(me, x.p) : x.dist; }
+                else d += i ? x.dist : 0;
+                x.togo = d;
+            });
+            return { list, act, air, total: d };
+        }
+        // trip fuel (t) and time (h) for a distance: from the actual fuel flow and ground speed in cruise, otherwise
+        // planning values for the A320neo (about 5.3 kg/nm at 430 kt, plus 0.4 t for climb and approach on the ground)
+        function mcTrip(nm, air) {
+            const v = V(), gs = num(v.groundSpeedKnt, 0), ff = num(v.FF1, 0) + num(v.FF2, 0);
+            const cruise = air && gs > 250 && ff > 500;
+            const kgnm = cruise ? ff / gs : 5.3, spd = air && gs > 150 ? gs : 430;
+            return { t: (nm * kgnm + (air ? 0 : 400)) / 1000, h: nm / spd + (air ? 0 : 0.25) };
+        }
+        const hhmm = h => { const mm = Math.max(0, Math.round(h * 60)); return String(Math.floor(mm / 60) % 100).padStart(2, '0') + String(mm % 60).padStart(2, '0'); };
+        const utcAt = h => { const d = new Date(Date.now() + h * 3600e3); return String(d.getUTCHours()).padStart(2, '0') + String(d.getUTCMinutes()).padStart(2, '0'); };
+        function mcFuel() {         // the fuel picture for FUEL PRED and INIT B
+            const r = mcRoute(), dest = FM.to && r.list.length && r.list[r.list.length - 1].ident === FM.to ? r.list[r.list.length - 1] : null;
+            const fob = sdFob() / 1000;
+            if (!dest) return { r, fob, dest: null };
+            const trip = mcTrip(dest.togo, r.air), rsv = trip.t * 0.05, fin = 1.1;
+            let alt = null; const ap = FM.altn && apt(FM.altn);
+            if (ap) { const nm = gcNm(dest.p, ap), t = (nm * 5.5 + 300) / 1000; alt = { nm, t, h: nm / 320 + 0.1 }; }
+            const efob = fob - trip.t, extra = efob - rsv - fin - (alt ? alt.t : 0);
+            return { r, fob, dest, trip, rsv, fin, alt, efob, extra };
+        }
+        const altTxt = a => (a >= mcTrans() ? 'FL' + String(Math.round(a / 100)).padStart(3, '0') : String(Math.round(a)).padStart(5, ' '));
+        // flight phase (index into MC_PH): sticky, follows take-off, climb, cruise, descent and approach
+        const MC_PH = ['TAKE OFF', 'CLB', 'CRZ', 'DES', 'APPR', 'GO AROUND'];
+        function mcPhaseTick() {
+            const v = V(), gnd = onGround(), agl = num(v.haglFeet, 0), alt = num(v.altitude, 0), vs = num(v.verticalSpeed, 0);
+            if (gnd) { if (FM.wasAir && num(v.groundSpeedKnt, 0) < 40) { FM.ph = 0; FM.wasAir = false; } else if (!FM.wasAir) FM.ph = 0; return; }
+            FM.wasAir = true;
+            const gearDn = num(v.gearPosition, 1) < 0.5 || num(v.gearTarget, 1) < 0.5;
+            const accAgl = FM.acc != null ? FM.acc : 1500;
+            if (FM.ph === 0 && agl < accAgl && vs > -200) return;
+            if (FM.ph === 4 && vs > 1200 && num(v.throttle, 0) > 0.8) { FM.ph = 5; return; }
+            if (FM.ph === 5 && agl < accAgl + 1000) return;
+            if (gearDn && agl < 6000 && vs < 300) { FM.ph = 4; return; }
+            if (FM.crz != null && Math.abs(alt - FM.crz * 100) < 600) { FM.ph = 2; return; }
+            if (vs > 400) FM.ph = 1; else if (vs < -400 && FM.ph !== 4) FM.ph = 3; else if (FM.ph === 0) FM.ph = 1;
+        }
+
+        // ---- input
+        const MSG = { fmt: 'FORMAT ERROR', na: 'NOT ALLOWED', rng: 'ENTRY OUT OF RANGE' };
+        const isClr = sp => sp === 'CLR';
+        function mcType(m, ch) { if (m.msg) m.msg = ''; if (m.sp === 'CLR') m.sp = ''; if (m.sp.length < 22) m.sp += ch; }
+        function mcClr(m, all) {
+            if (m.msg) { m.msg = ''; return; }
+            if (all) { m.sp = ''; return; }
+            if (m.sp === '') { m.sp = 'CLR'; return; }
+            m.sp = m.sp === 'CLR' ? '' : m.sp.slice(0, -1);
+        }
+        function mcKey(i, k) {
+            const m = MC[i]; m.t = 0; MCK.kbd = i; MCK.kbdT = performance.now();
+            if (!power.ac) return;
+            if (/^[A-Z0-9]$/.test(k) || k === '/' || k === '.') return mcType(m, k);
+            if (k === 'SP') return mcType(m, ' ');
+            if (k === 'OVFY') return mcType(m, 'Δ');
+            if (k === '+/-') { const l = m.sp.slice(-1); if (l === '-') m.sp = m.sp.slice(0, -1) + '+'; else if (l === '+') m.sp = m.sp.slice(0, -1) + '-'; else mcType(m, '-'); return; }
+            if (k === 'CLR') return mcClr(m, false);
+            if (k === 'BRT') { m.brt = Math.min(1, m.brt + 0.15); return; }
+            if (k === 'DIM') { m.brt = Math.max(0.25, m.brt - 0.15); return; }
+            if (k === 'LEFT' || k === 'RIGHT') { const pg = mcPage(m); if (pg.next) pg.next(m, k === 'RIGHT' ? 1 : -1); return; }
+            if (k === 'UP' || k === 'DOWN') { const pg = mcPage(m); if (pg.scroll) pg.scroll(m, k === 'UP' ? 1 : -1); return; }
+            if (/^[LR][1-6]$/.test(k)) {
+                const pg = mcPage(m), f = pg.act && pg.act[k];
+                if (!f) { if (m.sp) m.msg = MSG.na; return; }
+                const r = f(m, m.sp.trim());
+                if (r === true) m.sp = '';
+                else if (r && typeof r === 'object' && r.sp != null) { m.sp = String(r.sp); }
+                else if (typeof r === 'string') m.msg = r;
+                return;
+            }
+            const go = { DATA: 'STATUS', INIT: 'INIT', PERF: 'PERF', MENU: 'MENU', DIR: 'DIR', PROG: 'PROG', FPLN: 'FPLN', RADNAV: 'RADNAV', FUEL: 'FUEL', SEC: 'SEC', ATC: 'ATC', AIRPORT: 'AIRPORT' }[k];
+            if (go) { m.page = go; m.sub = go === 'PERF' ? FM.ph : 0; }
+        }
+        // parse helpers: a number in a range, or an error message
+        function pNum(s, lo, hi, dec) {
+            if (!(dec ? /^\d{1,3}(\.\d)?$/ : /^\d+$/).test(s)) return MSG.fmt;
+            const x = +s; return x < lo || x > hi ? MSG.rng : x;
+        }
+        const ERRS = new Set([MSG.fmt, MSG.na, MSG.rng, 'NOT IN DATA BASE']);
+        const isErr = x => typeof x === 'string' && ERRS.has(x);
+        // a plain field: CLR resets it (when allowed), an empty scratchpad copies the value or a suggestion into it
+        function field(key, parse, opt2) {
+            const o = opt2 || {};
+            return (m, sp) => {
+                if (!sp) { const s = o.sug ? o.sug() : FM[key]; return s != null && s !== '' ? { sp: o.show ? o.show(s) : s } : true; }
+                if (isClr(sp)) { if (o.noClr) return MSG.na; FM[key] = null; if (o.after) o.after(); return true; }
+                const x = parse(sp); if (isErr(x)) return x;
+                FM[key] = x; if (o.after) o.after(); return true;
+            };
+        }
+
+        // ---- pages: { title, tc, L:[[label, data]...6], R:[...], C:[...], act:{L1:fn...}, next:fn }
+        // data: a string, or a list of [text, colour, small] pieces; '□' draws an amber box
+        const BX = n => ['□'.repeat(n), 'A'];
+        const cy = (x, s) => [String(x), 'C', !!s];
+        const gr = (x, s) => [String(x), 'G', !!s];
+        const wh = (x, s) => [String(x), 'W', !!s];
+        const f1 = x => (x == null ? null : x.toFixed(1));
+        function mcPage(m) {
+            const v = V();
+            switch (m.page) {
+                case 'STATUS': {
+                    const d = new Date(), mo = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+                    const d2 = new Date(d.getTime() + 27 * 864e5), dd = x => String(x.getUTCDate()).padStart(2, '0') + mo[x.getUTCMonth()];
+                    return {
+                        title: 'A320-251N', tc: 'G',
+                        L: [['ENG', [gr('LEAP-1A26')]], ['ACTIVE NAV DATA BASE', [cy(dd(d) + '-' + dd(d2))]], ['SECOND NAV DATA BASE', [cy('NONE', true)]], null, ['CHG CODE', [cy('[  ]')]], ['IDLE/PERF', [gr('+0.0/+0.0')]]],
+                        R: [null, [null, [gr('GEOFS01')]], null, null, null, ['SOFTWARE', [wh('STATUS/XLOAD>')]]],
+                        act: {}
+                    };
+                }
+                case 'MENU':
+                    return {
+                        title: 'MCDU MENU',
+                        L: [[null, [gr('<FMGC')]], [null, [wh('<ATSU')]], [null, [wh('<AIDS')]], [null, [wh('<CFDS')]], null, null],
+                        R: [null, null, null, null, null, ['SELECT', [wh('NAV B/UP>')]]],
+                        act: { L1: () => { m.page = 'INIT'; m.sub = 0; return true; } }
+                    };
+                case 'INIT': return m.sub ? pageInitB(m) : pageInitA(m, v);
+                case 'PERF': return pagePerf(m);
+                case 'FPLN': case 'AIRPORT': return pageFpln(m);
+                case 'DIR': return pageDir(m);
+                case 'FUEL': return pageFuel(m);
+                case 'PROG': return pageProg(m);
+                default: {
+                    const t = { DIR: 'DIR TO', PROG: 'PROG', FPLN: 'F-PLN', RADNAV: 'RADIO NAV', FUEL: 'FUEL PRED', SEC: 'SEC INDEX', ATC: 'ATC MENU', AIRPORT: 'F-PLN' }[m.page] || m.page;
+                    return { title: t, L: [null, null, null, null, null, null], R: [null, null, null, null, null, null], C: [null, null, [null, [wh('NOT YET AVAILABLE', true)]], [null, [wh('IN THIS COCKPIT', true)]], null, null], act: {} };
+                }
+            }
+        }
+        function pageInitA(m, v) {
+            const ft = FM.from ? [cy(FM.from + '/' + FM.to)] : [BX(4), wh('/'), BX(4)];
+            const fa = FM.from && apt(FM.from), lat = fa ? fa[0] : num(v.latitude, NaN), lon = fa ? fa[1] : num(v.longitude, NaN);
+            let ll = null;
+            if (FM.from && isFinite(lat)) {
+                const dm = (x, w, p, n) => { const a = Math.abs(x), d = Math.floor(a), mn = (a - d) * 60; return String(d).padStart(w, '0') + mn.toFixed(1).padStart(4, '0') + (x >= 0 ? p : n); };
+                ll = [dm(lat, 2, 'N', 'S'), dm(lon, 3, 'E', 'W')];
+            }
+            const crz = FM.crz != null ? [cy('FL' + String(FM.crz).padStart(3, '0')), cy('/' + Math.round(FM.crzT != null ? FM.crzT : mcIsa(FM.crz)) + '°', FM.crzT == null)] : [BX(5), wh('/'), BX(3), wh('°')];
+            return {
+                title: 'INIT', arrows: true,
+                L: [['CO RTE', [wh('----------')]], ['ALTN/CO RTE', [FM.altn ? cy(FM.altn) : wh('----'), wh('/---------')]], ['FLT NBR', FM.flt ? [cy(FM.flt)] : [BX(8)]],
+                    ['LAT', [ll ? cy(ll[0]) : wh('----.-')]], ['COST INDEX', FM.ci != null ? [cy(FM.ci)] : [BX(3)]], ['CRZ FL/TEMP', crz]],
+                R: [['FROM/TO', ft], ['INIT', [wh('REQUEST*', false)]], null, ['LONG', [ll ? cy(ll[1]) : wh('-----.--')]], null, ['TROPO', [cy(FM.tropo != null ? FM.tropo : 36090, FM.tropo == null)]]],
+                act: {
+                    R1: (m2, sp) => {
+                        if (!sp) return FM.from ? { sp: FM.from + '/' + FM.to } : true;
+                        if (isClr(sp)) return MSG.na;
+                        const r = /^([A-Z]{4})\/([A-Z]{4})$/.exec(sp); if (!r) return MSG.fmt;
+                        if (!aptKnown(r[1]) || !aptKnown(r[2])) return 'NOT IN DATA BASE';
+                        FM.from = r[1]; FM.to = r[2]; fpSetEnds(); return true;
+                    },
+                    R2: (m2, sp) => {
+                        if (sp) return MSG.na;
+                        const ids = mcFpl().map(w => String((w && (w.ident || w.id || w.name)) || '').toUpperCase()).filter(s => /^[A-Z]{4}$/.test(s));
+                        if (ids.length < 2) return 'NO F-PLN IN GEOFS';
+                        FM.from = ids[0]; FM.to = ids[ids.length - 1]; return true;
+                    },
+                    L2: field('altn', s => (s === 'NONE' ? '' : !/^[A-Z]{4}$/.test(s) ? MSG.fmt : aptKnown(s) ? s : 'NOT IN DATA BASE')),
+                    L3: field('flt', s => (/^[A-Z0-9]{1,8}$/.test(s) ? s : MSG.fmt)),
+                    L5: field('ci', s => pNum(s, 0, 999)),
+                    L6: (m2, sp) => {
+                        if (!sp) return FM.crz != null ? { sp: 'FL' + FM.crz } : true;
+                        if (isClr(sp)) { FM.crz = FM.crzT = null; return true; }
+                        const r = /^(?:FL)?(\d{1,3})?(?:\/([+-]?\d{1,2}))?$/.exec(sp); if (!r || (r[1] == null && r[2] == null)) return MSG.fmt;
+                        if (r[1] != null) { const fl = +r[1]; if (fl < 10 || fl > 398) return MSG.rng; FM.crz = fl; FM.crzT = null; }
+                        if (r[2] != null) { if (FM.crz == null) return MSG.na; const t = +r[2]; if (t < -99 || t > 99) return MSG.rng; FM.crzT = t; }
+                        return true;
+                    },
+                    R6: field('tropo', s => pNum(s, 1000, 60000)),
+                    L4: (m2, sp) => (sp ? MSG.na : true), R4: (m2, sp) => (sp ? MSG.na : true), L1: (m2, sp) => (sp ? MSG.na : true)
+                },
+                next: m2 => { m2.sub = 1; }
+            };
+        }
+        function pageInitB(m) {
+            const tow = FM.zfw != null && FM.block != null ? FM.zfw + FM.block - mcTaxi() : null;
+            const fu = mcFuel(), fx = fu.dest ? fu : null;
+            const tripTxt = fx ? [gr(f1(fx.trip.t) + '/' + hhmm(fx.trip.h))] : [wh('---.-/----')];
+            const altnTxt = fx && fx.alt ? [gr(f1(fx.alt.t) + '/' + hhmm(fx.alt.h))] : [wh('---.-/----')];
+            const exTxt = fx && FM.block != null ? (() => { const ex = FM.block - mcTaxi() - fx.trip.t - fx.rsv - fx.fin - (fx.alt ? fx.alt.t : 0); return [[f1(ex) + '/' + hhmm(Math.max(0, ex) / 2.4), ex < 0 ? 'A' : 'G']]; })() : [wh('---.-/----')];
+            const lwTxt = fx && tow != null ? [gr(f1(tow - fx.trip.t))] : [wh('---.-')];
+            return {
+                title: 'INIT', arrows: true,
+                L: [['TAXI', [cy(mcTaxi().toFixed(1), FM.taxi == null)]], ['TRIP/TIME', tripTxt], ['RTE RSV/%', [fx ? gr(f1(fx.rsv)) : wh('---.-'), cy('/5.0', true)]],
+                    ['ALTN/TIME', altnTxt], ['FINAL/TIME', [cy('1.1', true), cy('/0030', true)]], ['EXTRA/TIME', exTxt]],
+                R: [['ZFW/ZFWCG', FM.zfw != null ? [cy(f1(FM.zfw)), cy('/' + f1(FM.zfwcg != null ? FM.zfwcg : 27.0), FM.zfwcg == null)] : [BX(2), wh('.'), BX(1), wh('/'), BX(2), wh('.'), BX(1)]],
+                    ['BLOCK', FM.block != null ? [cy(f1(FM.block))] : [BX(2), wh('.'), BX(1)]], null,
+                    ['TOW', tow != null ? [gr(f1(tow))] : [wh('---.-')]], ['LW', lwTxt], ['TRIP WIND', [cy('HD000', true)]]],
+                act: {
+                    L1: field('taxi', s => pNum(s, 0, 9.9, true), { sug: () => mcTaxi().toFixed(1) }),
+                    R1: (m2, sp) => {
+                        // empty scratchpad: the zero fuel weight from GeoFS (Physics weight) into the scratchpad
+                        if (!sp) return { sp: (FM.zfw != null ? FM.zfw : mcZfwSug()).toFixed(1) + '/' + (FM.zfwcg != null ? FM.zfwcg : 27.0).toFixed(1) };
+                        if (isClr(sp)) return MSG.na;
+                        const r = /^(\d{1,3}(?:\.\d)?)?(?:\/(\d{1,2}(?:\.\d)?))?$/.exec(sp); if (!r || (r[1] == null && r[2] == null)) return MSG.fmt;
+                        if (r[1] != null) { const z = +r[1]; if (z < 35 || z > 64.3) return MSG.rng; FM.zfw = z; }
+                        if (r[2] != null) { if (FM.zfw == null) return MSG.na; const c = +r[2]; if (c < 8 || c > 50) return MSG.rng; FM.zfwcg = c; }
+                        return true;
+                    },
+                    // empty scratchpad: the fuel on board (GeoFS Flights fuel system) into the scratchpad
+                    R2: field('block', s => pNum(s, 0.1, 40, true), { sug: () => (FM.block != null ? FM.block : sdFob() / 1000).toFixed(1), noClr: true }),
+                    R6: (m2, sp) => (sp ? MSG.na : true)
+                },
+                next: m2 => { m2.sub = 0; }
+            };
+        }
+        function pagePerf(m) {
+            const ph = Math.max(0, Math.min(5, m.sub)), act = ph === FM.ph, tc = act ? 'G' : 'W';
+            const prev = ph > 0 ? ['PREV', [wh('<PHASE')]] : null, next = ph < 5 ? ['NEXT', [wh('PHASE>')]] : null;
+            const base = { title: MC_PH[ph], tc, act: {}, next: (m2, d) => { m2.sub = Math.max(0, Math.min(5, m2.sub + d)); } };
+            base.act.L6 = (m2, sp) => { if (sp) return MSG.na; if (ph > 0) m2.sub = ph - 1; return true; };
+            base.act.R6 = (m2, sp) => { if (sp) return MSG.na; if (ph < 5) m2.sub = ph + 1; return true; };
+            const thr = ['THR RED/ACC', [cy(FM.thrRed != null ? FM.thrRed : 1500, FM.thrRed == null), cy('/' + (FM.acc != null ? FM.acc : 1500), FM.acc == null)]];
+            const thrAct = (m2, sp) => {
+                if (!sp) return { sp: (FM.thrRed != null ? FM.thrRed : 1500) + '/' + (FM.acc != null ? FM.acc : 1500) };
+                if (isClr(sp)) { FM.thrRed = FM.acc = null; return true; }
+                const r = /^(\d{3,5})?(?:\/(\d{3,5}))?$/.exec(sp); if (!r || (r[1] == null && r[2] == null)) return MSG.fmt;
+                const a = r[1] != null ? +r[1] : (FM.thrRed != null ? FM.thrRed : 1500), b = r[2] != null ? +r[2] : (FM.acc != null ? FM.acc : 1500);
+                if (a < 400 || b < 400 || a > 9990 || b > 9990 || b < a) return MSG.rng;
+                FM.thrRed = a; FM.acc = b; return true;
+            };
+            const eo = ['ENG OUT ACC', [cy(FM.eoAcc != null ? FM.eoAcc : 1500, FM.eoAcc == null)]];
+            const tow = mcTow(), gw = mcGw();
+            if (ph === 0) {
+                const sg = mcVsug(tow);
+                const vf = (k, lab) => [lab, FM[k] != null ? [cy(FM[k])] : [BX(3)]];
+                const vAct = k => (m2, sp) => {
+                    if (!sp) return { sp: FM[k] != null ? FM[k] : sg[k] };       // empty: the value, or the estimate for this weight
+                    if (isClr(sp)) { FM[k] = null; return true; }
+                    const x = pNum(sp, 90, 200); if (isErr(x)) return x;
+                    const t = Object.assign({ v1: FM.v1, vr: FM.vr, v2: FM.v2 }, { [k]: x });
+                    if ((t.v1 != null && t.vr != null && t.v1 > t.vr) || (t.vr != null && t.v2 != null && t.vr > t.v2) || (t.v1 != null && t.v2 != null && t.v1 > t.v2)) { FM[k] = x; return 'V1/VR/V2 DISAGREE'; }
+                    FM[k] = x; return true;
+                };
+                const fl = FM.flaps != null ? [cy(FM.flaps), cy('/' + (FM.ths || '    '))] : [cy('[ ]'), cy('/[   ]')];
+                return Object.assign(base, {
+                    L: [vf('v1', 'V1'), vf('vr', 'VR'), vf('v2', 'V2'), ['TRANS ALT', [cy(mcTrans(), FM.transAlt == null)]], thr, null],
+                    C: [['FLP RETR', [wh('F='), gr(mcF(tow))]], ['SLT RETR', [wh('S='), gr(mcS(tow))]], ['CLEAN', [wh('O='), gr(mcO(tow))]], null, null, null],
+                    R: [['RWY', [gr('--')]], ['TO SHIFT', [cy('[M][   ]', true)]], ['FLAPS/THS', fl], ['FLEX TO TEMP', FM.flex != null ? [cy(FM.flex + '°')] : [cy('[  ]°')]], eo, next],
+                    act: Object.assign(base.act, {
+                        L1: vAct('v1'), L2: vAct('vr'), L3: vAct('v2'),
+                        L4: field('transAlt', s => pNum(s, 1000, 39000), { sug: () => mcTrans() }),
+                        L5: thrAct,
+                        R3: (m2, sp) => {
+                            if (!sp) return FM.flaps != null ? { sp: FM.flaps + (FM.ths ? '/' + FM.ths : '') } : true;
+                            if (isClr(sp)) { FM.flaps = null; FM.ths = ''; return true; }
+                            const r = /^([123])?(?:\/((?:UP|DN)\d(?:\.\d)?|\d(?:\.\d)?(?:UP|DN)))?$/.exec(sp); if (!r || (r[1] == null && r[2] == null)) return MSG.fmt;
+                            if (r[1] != null) FM.flaps = +r[1];
+                            if (r[2] != null) { if (FM.flaps == null) return MSG.na; const t = r[2].replace(/^(\d(?:\.\d)?)(UP|DN)$/, '$2$1'); FM.ths = t; }
+                            return true;
+                        },
+                        R4: field('flex', s => { const x = pNum(s.replace(/^\+/, ''), 0, 80); return x; }),
+                        R5: field('eoAcc', s => pNum(s, 400, 9990), { sug: () => (FM.eoAcc != null ? FM.eoAcc : 1500) }),
+                        R1: (m2, sp) => (sp ? MSG.na : true), R2: (m2, sp) => (sp ? MSG.na : true)
+                    })
+                });
+            }
+            const ci = ['CI', FM.ci != null ? [cy(FM.ci)] : [wh('---')]];
+            const mode = ['ACT MODE', [gr('MANAGED')]];
+            if (ph === 1) return Object.assign(base, { L: [mode, ci, ['MANAGED', [gr('250/.78', false)]], ['PRESEL', [cy('*[ ]')]], null, prev], R: [null, null, ['DIST', [wh('----')]], ['EXPECT', [gr('FL' + (FM.crz != null ? String(FM.crz).padStart(3, '0') : '---'))]], null, next] });
+            if (ph === 2) return Object.assign(base, { L: [mode, ci, ['MANAGED', [gr('.78')]], ['PRESEL', [cy('*[ ]')]], null, prev], R: [null, null, ['DES CABIN RATE', [cy('-350'), wh('FT/MN', true)]], null, null, next] });
+            if (ph === 3) return Object.assign(base, { L: [mode, ci, ['MANAGED', [gr('.78/300')]], ['SELECTED', [cy('[ ]')]], null, prev], R: [null, null, ['TIME', [wh('----')]], ['DIST', [wh('----')]], null, next] });
+            if (ph === 4) {
+                const lw = gw, vls = mcVls(lw), vapp = FM.vapp != null ? FM.vapp : vls + 5;
+                return Object.assign(base, {
+                    L: [['QNH', FM.qnh != null ? [cy(FM.qnh)] : [BX(4)]], ['TEMP', FM.appT != null ? [cy(FM.appT + '°')] : [cy('[ ]°')]], ['MAG WIND', FM.wind ? [cy(FM.wind)] : [cy('[ ]°/[ ]')]],
+                        ['TRANS FL', [cy('FL' + String(FM.transFL != null ? FM.transFL : 60).padStart(3, '0'), FM.transFL == null)]], ['VAPP', [cy(vapp, FM.vapp == null)]], prev],
+                    C: [['FLP RETR', [wh('F='), gr(mcF(lw))]], ['SLT RETR', [wh('S='), gr(mcS(lw))]], ['CLEAN', [wh('O='), gr(mcO(lw))]], ['VLS', [gr(vls)]], null, null],
+                    R: [['FINAL', [gr('---')]], ['BARO', FM.baro != null ? [cy(FM.baro)] : [cy('[    ]')]], ['RADIO', FM.radio != null ? [cy(FM.radio)] : [cy('[   ]')]], null,
+                        ['LDG CONF', FM.ldgConf === 'FULL' ? [wh('CONF3', true), cy(' FULL')] : [cy('CONF3 '), wh('FULL', true)]], next],
+                    act: Object.assign(base.act, {
+                        L1: field('qnh', s => (/^\d{4}$/.test(s) && +s >= 745 && +s <= 1100 ? +s : /^\d{2}\.\d{2}$/.test(s) && +s >= 22 && +s <= 32.5 ? s : MSG.fmt)),
+                        L2: field('appT', s => (/^[+-]?\d{1,2}$/.test(s) ? +s : MSG.fmt)),
+                        L3: field('wind', s => { const r = /^(\d{1,3})\/(\d{1,3})$/.exec(s); return r && +r[1] <= 360 ? String(+r[1]).padStart(3, '0') + '°/' + String(+r[2]).padStart(3, '0') : MSG.fmt; }),
+                        L4: field('transFL', s => pNum(s.replace(/^FL/, ''), 10, 600), { sug: () => 'FL' + (FM.transFL != null ? FM.transFL : 60) }),
+                        L5: field('vapp', s => pNum(s, 90, 350), { sug: () => vapp }),
+                        R2: field('baro', s => pNum(s, 0, 5000)), R3: field('radio', s => (s === 'NO' ? 'NO' : pNum(s, 0, 700))),
+                        R5: (m2, sp) => { if (sp) return MSG.na; FM.ldgConf = FM.ldgConf === 'FULL' ? 'CONF3' : 'FULL'; return true; }
+                    })
+                });
+            }
+            return Object.assign(base, {
+                L: [null, null, null, null, thr, prev], C: [['FLP RETR', [wh('F='), gr(mcF(gw))]], ['SLT RETR', [wh('S='), gr(mcS(gw))]], ['CLEAN', [wh('O='), gr(mcO(gw))]], null, null, null],
+                R: [null, null, null, null, eo, null],
+                act: Object.assign(base.act, { L5: thrAct, R5: field('eoAcc', s => pNum(s, 400, 9990), { sug: () => (FM.eoAcc != null ? FM.eoAcc : 1500) }) })
+            });
+        }
+
+        // F-PLN: GeoFS's flight plan as an Airbus list (read only: edit the plan in GeoFS's NAV panel), slew keys scroll
+        function pageFpln(m) {
+            const r = mcRoute(), L = r.list, n = L.length, top = Math.max(0, Math.min(m.sub, Math.max(0, n - 1)));
+            const rows = [null, null, null, null, null, null], Ls = rows.slice(), Rs = rows.slice();
+            const fu = mcFuel();
+            for (let k = 0; k < 5; k++) {
+                const i = top + k;
+                if (i === n) { Ls[k] = [null, [wh('------END OF F-PLN------')]]; continue; }
+                if (i === n + 1) { Ls[k] = [null, [wh('-----NO ALTN F-PLN-----')]]; continue; }
+                if (i > n + 1) continue;
+                const w = L[i], isTo = r.air && i === r.act;
+                const lab = i === 0 ? 'FROM' : 'C' + String(Math.round(w.crs) % 360 || 360).padStart(3, '0') + '°';
+                const time = w.togo == null ? '----' : r.air ? utcAt(w.togo / Math.max(150, num(V().groundSpeedKnt, 0))) : hhmm(mcTrip(w.togo, false).h - (i ? 0 : 0.25));
+                const sa = w.spd || w.alt ? [[(w.spd ? String(Math.round(w.spd)) : ' ---') + '/' + (w.alt ? altTxt(w.alt) : '-----'), 'M']] : [wh(' ---/-----')];
+                Ls[k] = [lab, [[w.ident.padEnd(7, ' '), isTo ? 'W' : 'G'], gr(' ' + time)]];
+                Rs[k] = [i === 0 ? 'SPD/ALT' : (w.dist != null ? Math.round(w.dist) + 'NM ' : ''), sa];
+                if (i === 0) Ls[k][0] = 'FROM    TIME';
+            }
+            Ls[5] = ['DEST    TIME', fu.dest ? [gr(fu.dest.ident.padEnd(7, ' ')), gr(' ' + (r.air ? utcAt(fu.trip.h) : hhmm(fu.trip.h)))] : [wh('----    ----')]];
+            Rs[5] = ['DIST EFOB', fu.dest ? [gr(String(Math.round(fu.dest.togo)).padStart(4, ' ') + ' ' + f1(fu.efob).padStart(4, ' '))] : [wh('---- --.-')]];
+            // left key: a point name inserts that point before this line, CLR deletes the point, empty: DIR TO it
+            // right key: SPD/ALT constraint (250/5000, /FL120, 250, CLR)
+            const lsk = {};
+            const idxOf = i => { const w = L[i]; if (!w) return -1; if (w.src) return mcFpl().indexOf(w.src); return -1; };
+            for (let k = 0; k < 5; k++) {
+                const i = top + k;
+                lsk['L' + (k + 1)] = (m2, sp) => {
+                    if (i > n) return sp ? MSG.na : true;
+                    if (!sp) { if (i < n && L[i].src && r.air) { m2.page = 'DIR'; m2.sub = 0; m2.dirPick = L[i].ident; } return true; }
+                    if (isClr(sp)) {
+                        const gi = idxOf(i); if (gi < 0 || L[i].src.type === 'DPT' || L[i].src.type === 'DST') return MSG.na;
+                        return fpEdit(fp => { fp.deleteWaypoint(gi); }) ? true : MSG.na;
+                    }
+                    if (!/^[A-Z0-9]{2,7}$/.test(sp)) return MSG.fmt;
+                    if (i === 0) return MSG.na;
+                    const near = (L[i - 1] && L[i - 1].p) || null, pt = findPoint(sp, near);
+                    if (!pt) return 'NOT IN DATA BASE';
+                    const arr = mcFpl(); let gi = i < n ? idxOf(i) : -1;
+                    if (gi < 0) gi = arr.length && arr[arr.length - 1].type === 'DST' ? arr.length - 1 : arr.length;   // end of the plan (before the destination)
+                    return fpEdit((fp, a) => { a.splice(gi, 0, newWp(pt)); }) ? true : MSG.na;
+                };
+                lsk['R' + (k + 1)] = (m2, sp) => {
+                    if (i >= n || !L[i].src) return sp ? MSG.na : true;
+                    const w = L[i].src;
+                    if (!sp) return w.spd || w.alt ? { sp: (w.spd ? Math.round(+w.spd) : '') + '/' + (altFt(w.alt) ? altTxt(altFt(w.alt)).trim() : '') } : true;
+                    if (isClr(sp)) { fpEdit(() => { w.spd = ''; w.alt = ''; }); return true; }
+                    const q = /^(\d{3})?(?:\/(FL\d{2,3}|\d{3,5}))?$/.exec(sp); if (!q || (q[1] == null && q[2] == null)) return MSG.fmt;
+                    const spd = q[1] != null ? +q[1] : null, alt = q[2] != null ? (/^FL/.test(q[2]) ? +q[2].slice(2) * 100 : +q[2]) : null;
+                    if ((spd != null && (spd < 100 || spd > 350)) || (alt != null && (alt < 0 || alt > 39800))) return MSG.rng;
+                    fpEdit(() => { if (spd != null) w.spd = spd; if (alt != null) w.alt = alt; });
+                    return true;
+                };
+            }
+            lsk.L6 = (m2, sp) => (sp ? MSG.na : true); lsk.R6 = (m2, sp) => (sp ? MSG.na : true);
+            return {
+                title: n ? (FM.flt ? 'FROM' + ' '.repeat(Math.max(1, 20 - 4 - FM.flt.length)) + FM.flt : 'F-PLN') : 'F-PLN', L: Ls, R: Rs,
+                C: n ? rows : [null, null, [null, [wh('NO F-PLN', true)]], [null, [wh('MAKE A FLIGHT PLAN IN', true)]], [null, [wh('THE GEOFS NAV PANEL', true)]], null],
+                act: lsk, scroll: (m2, d) => { m2.sub = Math.max(0, Math.min(n, m2.sub - d)); }
+            };
+        }
+        // DIR TO: a point of the plan (keys 2..6) or a name typed into WAYPOINT; GeoFS then flies to that point
+        function pageDir(m) {
+            const r = mcRoute(), L = r.list, cand = [];
+            L.forEach((w, i) => { if (w.src && i >= r.act && w.src.type !== 'DPT') cand.push(w); });
+            const top = Math.max(0, Math.min(m.sub, Math.max(0, cand.length - 5)));
+            const go = w => {
+                const gi = mcFpl().indexOf(w.src); if (gi < 0) return MSG.na;
+                try { G().flightPlan.selectWaypoint(gi); } catch (e) { return MSG.na; }
+                m.page = 'FPLN'; m.sub = Math.max(0, L.indexOf(w) - 1); m.dirPick = null; return true;
+            };
+            const Ls = [['WAYPOINT', m.dirPick ? [cy(m.dirPick)] : [cy('[       ]')]]], act = {};
+            for (let k = 0; k < 5; k++) {
+                const w = cand[top + k];
+                Ls.push(w ? [k === 0 ? 'DIR TO' : null, [wh('←'), w.ident === m.dirPick ? cy(w.ident) : gr(w.ident)]] : null);
+                act['L' + (k + 2)] = (m2, sp) => (sp ? MSG.na : w ? go(w) : true);
+            }
+            act.L1 = (m2, sp) => {
+                if (!sp) { const w = m.dirPick && cand.find(x => x.ident === m.dirPick); return w ? go(w) : true; }
+                if (!/^[A-Z0-9]{2,7}$/.test(sp)) return MSG.fmt;
+                const inPlan = cand.find(x => x.ident === sp); if (inPlan) return go(inPlan);
+                const pt = findPoint(sp); if (!pt) return 'NOT IN DATA BASE';
+                // not in the plan: put it in front of the active point and fly there
+                const arr = mcFpl(), at = Math.max(0, L[r.act] && L[r.act].src ? arr.indexOf(L[r.act].src) : arr.length);
+                const wp = newWp(pt);
+                if (!fpEdit((fp, a) => { a.splice(at, 0, wp); })) return MSG.na;
+                try { G().flightPlan.selectWaypoint(mcFpl().indexOf(wp)); } catch (e) { /* ignore */ }
+                m.page = 'FPLN'; m.sub = 0; return true;
+            };
+            return {
+                title: 'DIR TO', L: Ls, R: [['UTC   DIST', [gr('----  ----')]], null, null, null, null, null],
+                C: cand.length ? null : [null, null, [null, [wh('NO F-PLN POINTS AHEAD', true)]], null, null, null],
+                act, scroll: (m2, d) => { m2.sub = Math.max(0, Math.min(Math.max(0, cand.length - 5), m2.sub - d)); }
+            };
+        }
+        function pageFuel(m) {
+            const f = mcFuel(), gw = mcGw();
+            const zf = FM.zfw != null ? [cy(f1(FM.zfw)), cy('/' + f1(FM.zfwcg != null ? FM.zfwcg : 27.0), FM.zfwcg == null)] : [BX(2), wh('.'), BX(1), wh('/'), BX(2), wh('.'), BX(1)];
+            const at = f.dest ? [gr(f.dest.ident.padEnd(6, ' ')), gr(' ' + (f.r.air ? utcAt(f.trip.h) : hhmm(f.trip.h)))] : [wh('----    ----')];
+            const al = f.alt ? [gr(FM.altn.padEnd(6, ' ')), gr(' ' + (f.r.air ? utcAt(f.trip.h + f.alt.h) : hhmm(f.trip.h + f.alt.h)))] : [wh('----    ----')];
+            return {
+                title: 'FUEL PRED',
+                L: [['AT      UTC', at], [null, al], ['RTE RSV/%', [f.dest ? gr(f1(f.rsv)) : wh('-.-'), cy('/5.0', true)]], ['ALTN/TIME', f.alt ? [gr(f1(f.alt.t) + '/' + hhmm(f.alt.h))] : [wh('---.-/----')]],
+                    ['FINAL/TIME', [cy('1.1', true), cy('/0030', true)]], ['MIN DEST FOB', [cy(f1(1.1 + (f.alt ? f.alt.t : 0)), true)]]],
+                R: [['EFOB', [f.dest ? (f.efob < 1.1 + (f.alt ? f.alt.t : 0) ? ['' + f1(f.efob), 'A'] : gr(f1(f.efob))) : wh('--.-')]], [null, [f.alt ? gr(f1(f.efob - f.alt.t)) : wh('--.-')]],
+                    ['ZFW/ZFWCG', zf], ['FOB', [gr(f1(f.fob)), wh(' FF+FQ', true)]], ['GW/CG', [gr(f1(gw)), gr('/27.0', true)]], ['EXTRA/TIME', f.dest ? [[f1(f.extra) + '/' + hhmm(Math.max(0, f.extra) / 2.4), f.extra < 0 ? 'A' : 'G']] : [wh('---.-/----')]]],
+                act: {
+                    R3: (m2, sp) => mcPage(Object.assign({}, m2, { page: 'INIT', sub: 1 })).act.R1(m2, sp),
+                    L1: (m2, sp) => (sp ? MSG.na : true), R4: (m2, sp) => (sp ? MSG.na : true)
+                }
+            };
+        }
+        function pageProg(m) {
+            const v = V(), r = mcRoute(), gw = mcGw(), rec = Math.max(250, Math.min(398, Math.round((398 - Math.max(0, gw - 60) * 3.5) / 10) * 10));
+            const w = r.list[r.act], me = [num(v.latitude, NaN), num(v.longitude, NaN)];
+            const bd = w && r.air && isFinite(me[0]) ? [gr(String(Math.round(gcCrs(me, w.p))).padStart(3, '0') + '°/' + gcNm(me, w.p).toFixed(1)), wh(' TO ', true), gr(w.ident)] : [wh('---°/----.-')];
+            return {
+                title: MC_PH[FM.ph] === 'TAKE OFF' ? 'TAKE OFF' : MC_PH[FM.ph], tc: 'G',
+                L: [['CRZ', FM.crz != null ? [cy('FL' + String(FM.crz).padStart(3, '0'))] : [wh('-----')]], [null, [wh('<REPORT')]], ['POSITION UPDATE AT', [cy('*[      ]')]],
+                    ['BRG / DIST', bd], ['PREDICTIVE', [wh('<GPS')]], ['REQUIRED', [cy('3.0NM', true)]]],
+                C: [['OPT', [gr('FL' + (rec - 20))]], null, null, null, null, ['ACCUR', [gr('HIGH')]]],
+                R: [['REC MAX', [['FL' + rec, 'M']]], null, null, null, null, ['ESTIMATED', [gr('0.05NM')]]],
+                act: { L1: (m2, sp) => mcPage(Object.assign({}, m2, { page: 'INIT', sub: 0 })).act.L6(m2, sp) }
+            };
+        }
+
+        // ---- drawing: a 24 x 14 character grid
+        function mcDraw(m) {
+            const c = m.cv, g = c.getContext('2d'), CW = MC_W / 24;
+            g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.fillStyle = '#000'; g.fillRect(0, 0, MC_W, MC_H);
+            if (!power.ac) return;
+            const grid = []; for (let r = 0; r < 14; r++) grid.push(new Array(24).fill(null));
+            const put = (row, col, pieces) => {
+                let x = col;
+                for (const p of pieces) { if (!p) continue; const [t, cl, sm] = p; for (const ch of String(t)) { if (x >= 0 && x < 24) grid[row][x] = { ch, cl: cl || 'W', sm: !!sm }; x++; } }
+            };
+            const len = pieces => pieces.reduce((a, p) => a + (p ? String(p[0]).length : 0), 0);
+            let pg; try { pg = mcPage(m); } catch (e) { pg = { title: 'PAGE ERROR', L: [], R: [] }; }
+            const title = pg.title || '';
+            put(0, Math.max(0, Math.floor((24 - title.length) / 2)), [[title, pg.tc || 'W']]);
+            if (pg.arrows) put(0, 22, [['←→', 'W', true]]);
+            for (let k = 0; k < 6; k++) {
+                const L = pg.L && pg.L[k], R = pg.R && pg.R[k], C = pg.C && pg.C[k];
+                if (L) { if (L[0]) put(2 * k + 1, 0, [[L[0], 'W', true]]); if (L[1]) put(2 * k + 2, 0, L[1]); }
+                if (R) { if (R[0]) put(2 * k + 1, 24 - R[0].length, [[R[0], 'W', true]]); if (R[1]) put(2 * k + 2, 24 - len(R[1]), R[1]); }
+                if (C) { if (C[0]) put(2 * k + 1, Math.floor((24 - C[0].length) / 2), [[C[0], 'W', true]]); if (C[1]) put(2 * k + 2, Math.floor((24 - len(C[1])) / 2), C[1]); }
+            }
+            if (m.msg) put(13, 0, [[m.msg, m.msg === 'NOT ALLOWED' || /ERROR|RANGE|DISAGREE/.test(m.msg) ? 'W' : 'A']]);
+            else if (m.sp) put(13, 0, [[m.sp, 'W']]);
+            if (MCK.kbd === m.i) put(0, 0, [['KBD', 'D', true]]);
+            g.globalAlpha = m.brt; g.textAlign = 'center'; g.textBaseline = 'middle';
+            for (let r = 0; r < 14; r++) {
+                const y = (MC_ROWY[r] - MC_SCR[1]) / (MC_SCR[3] - MC_SCR[1]) * MC_H;
+                for (let col = 0; col < 24; col++) {
+                    const cell = grid[r][col]; if (!cell || cell.ch === ' ') continue;
+                    const x = col * CW + CW / 2, col_ = SC[cell.cl] || cell.cl;
+                    if (cell.ch === '□') { g.strokeStyle = SC.A; g.lineWidth = 2; const s = cell.sm ? 12 : 15; g.strokeRect(x - s / 2 + 0.5, y - s / 2 - 1, s - 1, s + 2); continue; }
+                    g.fillStyle = col_;
+                    g.font = 'bold ' + (cell.sm ? 21 : 27) + 'px "Courier New", Courier, monospace';
+                    g.fillText(cell.ch, x, y + 1);
+                }
+            }
+            g.globalAlpha = 1;
+        }
+        function mcBuild(m) {
+            const C = CZ(), sc = G().api.viewer.scene, dx = m.i * MC_DX;
+            const [x0, y0, x1, y1] = MC_SCR;
+            const P = [mcP(x0 + dx, y0, mcH(y0)), mcP(x1 + dx, y0, mcH(y0)), mcP(x1 + dx, y1, mcH(y1)), mcP(x0 + dx, y1, mcH(y1))], flat = [].concat(...P);
+            m.cv = document.createElement('canvas'); m.cv.width = MC_W; m.cv.height = MC_H; mcDraw(m);
+            const geom = new C.Geometry({
+                attributes: {
+                    position: new C.GeometryAttribute({ componentDatatype: C.ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: new Float64Array(flat) }),
+                    st: new C.GeometryAttribute({ componentDatatype: C.ComponentDatatype.FLOAT, componentsPerAttribute: 2, values: new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]) })
+                },
+                indices: new Uint16Array([0, 1, 2, 0, 2, 3]), primitiveType: C.PrimitiveType.TRIANGLES, boundingSphere: C.BoundingSphere.fromVertices(flat)
+            });
+            m.mat = C.Material.fromType('Image', { image: m.cv });
+            m.prim = sc.primitives.add(new C.Primitive({
+                geometryInstances: new C.GeometryInstance({ geometry: geom }),
+                appearance: new C.MaterialAppearance({ material: m.mat, flat: true, faceForward: true, translucent: false, closed: false }),
+                asynchronous: false, modelMatrix: C.Matrix4.clone(modelMat())
+            }));
+            m.model = cockpitModel();
+        }
+        function mcTick() {
+            try { mcPhaseTick(); } catch (e) { /* ignore */ }
+            if (!MCK.fixes && power.ac) { MCK.fixes = true; try { if (!G().nav.fixes) G().nav.loadFixes(); } catch (e) { /* ignore */ } }
+            const ok = active() && inCockpit() && !!modelMat();
+            MC.forEach(m => {
+                if (!ok) { if (m.prim) m.prim.show = false; return; }
+                if (!m.prim || m.model !== cockpitModel()) {
+                    if (m.prim) { try { G().api.viewer.scene.primitives.remove(m.prim); } catch (e) { /* ignore */ } m.prim = null; }
+                    mcBuild(m);
+                }
+                CZ().Matrix4.clone(modelMat(), m.prim.modelMatrix); m.prim.show = true;
+                const now = performance.now();
+                if (now - m.t > 500) {
+                    m.t = now; mcDraw(m);
+                    const tex = m.mat && m.mat._textures && m.mat._textures.image;
+                    if (tex && tex.copyFrom && tex.width === MC_W && tex.height === MC_H) { try { tex.copyFrom({ source: m.cv }); } catch (e) { m.mat.uniforms.image = m.cv; } }
+                    else m.mat.uniforms.image = m.cv;
+                }
+            });
+            if (MCK.kbd >= 0 && (!ok || performance.now() - MCK.kbdT > 120000)) { const k = MCK.kbd; MCK.kbd = -1; if (MC[k]) MC[k].t = 0; }
+        }
+        // click points: the keys from the pedestal legends, the line select keys and the slew keys
+        (function mcHot() {
+            const keys = [];
+            PED_LABELS.labels.split('|').forEach(s => {
+                const p = s.split(' '), x = (+p[0] + +p[2]) / 2, y = (+p[1] + +p[3]) / 2;
+                const txt = p.slice(4).filter(w => w[0] !== '@').join(' ');
+                if (!(y > 510 && y < 760)) return;
+                const side = x < 460 ? 0 : x > 1000 && x < 1340 ? 1 : -1; if (side < 0) return;
+                keys.push([side, x - side * MC_DX, y, MC_SPECIAL[txt] || txt]);
+            });
+            for (const side of [0, 1]) {
+                keys.push([side, 157, 748, '.'], [side, 162, 605, 'LEFT'], [side, 204, 605, 'UP'], [side, 162, 634, 'RIGHT'], [side, 204, 634, 'DOWN']);
+                for (let k = 0; k < 6; k++) keys.push([side, 126, 316 + 30 * k, 'L' + (k + 1)], [side, 437, 316 + 30 * k, 'R' + (k + 1)]);
+            }
+            const NAME = { LEFT: '←', RIGHT: '→', UP: '↑', DOWN: '↓', FPLN: 'F-PLN', RADNAV: 'RAD NAV', FUEL: 'FUEL PRED', SEC: 'SEC F-PLN', ATC: 'ATC COMM', MENU: 'MCDU MENU', SP: 'SPACE' };
+            keys.forEach(([side, x, y, k]) => {
+                const lsk = /^[LR][1-6]$/.test(k);
+                HOT.push({ id: 'mcdu' + side + '-' + k + '-' + Math.round(x), p: mcP(x + side * MC_DX, y, lsk ? mcK(y) - 0.001 : mcK(y)), label: 'MCDU ' + (side + 1) + ' ' + (lsk ? 'LSK ' + k : NAME[k] || k),
+                    act: () => mcKey(side, k), state: () => (MCK.kbd === side ? 'keyboard → MCDU ' + (side + 1) : '') });
+            });
+        })();
+        // keyboard into the MCDU that was clicked last
+        function mcKeyboard(e) {
+            if (MCK.kbd < 0 || !can3d()) return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+            const k = e.key; let key = null;
+            if (/^[a-zA-Z0-9]$/.test(k)) key = k.toUpperCase();
+            else if (k === '/' || k === '.') key = k;
+            else if (k === '-' || k === '+') key = '+/-';
+            else if (k === ' ') key = 'SP';
+            else if (k === 'Backspace' || k === 'Delete') key = e.shiftKey ? 'CLRALL' : 'CLR';
+            else if (k === 'ArrowLeft') key = 'LEFT'; else if (k === 'ArrowRight') key = 'RIGHT'; else if (k === 'ArrowUp') key = 'UP'; else if (k === 'ArrowDown') key = 'DOWN';
+            else if (k === 'Escape') { if (e.type === 'keydown') { const i = MCK.kbd; MCK.kbd = -1; MC[i].t = 0; } }
+            else return;
+            e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+            if (e.type !== 'keydown' || !key) return;
+            const i = MCK.kbd;
+            if (key === 'CLRALL') { mcClr(MC[i], true); MC[i].t = 0; MCK.kbdT = performance.now(); return; }
+            if (key === '+/-' && k === '+') { mcType(MC[i], '+'); MC[i].t = 0; return; }
+            mcKey(i, key);
+        }
+        W.addEventListener('keydown', mcKeyboard, true);
+        W.addEventListener('keyup', mcKeyboard, true);
+
+        // ---------------------------------------------------------------- standby instrument (ISIS), clock, gear indicator
+        // The main panel's ISIS left of the upper ECAM, the clock right of it and the LDG GEAR indicator above the clock
+        // were dead texture. They get one shared canvas on a few quads just in front of their glass (measured on a flat
+        // projection of the main panel: plane x / y as UV_LABELS.xy, depth along MAIN_N, larger = nearer the pilot).
+        const PI_W = 512, PI_H = 384;
+        const PI_Q = [   // plane rect, depth top / bottom, canvas rect
+            { k: 'isis', r: [1683, 1218, 1823, 1356], d: [-14.4070, -14.4025], c: [0, 0, 256, 256] },
+            { k: 'chr', r: [2363, 1242, 2434, 1269], d: [-14.4085, -14.4085], c: [256, 0, 256, 64] },
+            { k: 'utc', r: [2345, 1287, 2453, 1314], d: [-14.4070, -14.4070], c: [256, 64, 256, 64] },
+            { k: 'et', r: [2363, 1328, 2434, 1356], d: [-14.4058, -14.4058], c: [256, 128, 256, 64] },
+            { k: 'gear', r: [2358, 1046, 2488, 1088], d: [-14.4130, -14.4130], c: [256, 192, 256, 84] }
+        ];
+        const PI = { cv: null, mat: null, prim: null, model: null, t: 0 };
+        const CLK = { chr0: 0, chrAcc: 0, chrRun: false, et0: 0 };
+        function piPt(x, y, d) {
+            const r = x * 1.9 / 4096 - 0.95, u = 5.34 - y * 0.94 / 2026;
+            return [0, 1, 2].map(j => MAIN_R[j] * r + MAIN_U[j] * u + MAIN_N[j] * d);
+        }
+        function piBuild() {
+            const C = CZ(), sc = G().api.viewer.scene, pos = [], st = [], ix = [];
+            PI_Q.forEach((q, n) => {
+                const [x0, y0, x1, y1] = q.r, [dt, db] = q.d, [cx, cy, cw, ch] = q.c;
+                [piPt(x0, y0, dt), piPt(x1, y0, dt), piPt(x1, y1, db), piPt(x0, y1, db)].forEach(p => pos.push(...p));
+                const s0 = cx / PI_W, s1 = (cx + cw) / PI_W, t0 = 1 - cy / PI_H, t1 = 1 - (cy + ch) / PI_H;
+                st.push(s0, t0, s1, t0, s1, t1, s0, t1);
+                const b = n * 4; ix.push(b, b + 1, b + 2, b, b + 2, b + 3);
+            });
+            PI.cv = document.createElement('canvas'); PI.cv.width = PI_W; PI.cv.height = PI_H; piDraw();
+            const geom = new C.Geometry({
+                attributes: {
+                    position: new C.GeometryAttribute({ componentDatatype: C.ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: new Float64Array(pos) }),
+                    st: new C.GeometryAttribute({ componentDatatype: C.ComponentDatatype.FLOAT, componentsPerAttribute: 2, values: new Float32Array(st) })
+                },
+                indices: new Uint16Array(ix), primitiveType: C.PrimitiveType.TRIANGLES, boundingSphere: C.BoundingSphere.fromVertices(pos)
+            });
+            PI.mat = C.Material.fromType('Image', { image: PI.cv });
+            PI.prim = sc.primitives.add(new C.Primitive({
+                geometryInstances: new C.GeometryInstance({ geometry: geom }),
+                appearance: new C.MaterialAppearance({ material: PI.mat, flat: true, faceForward: true, translucent: false, closed: false }),
+                asynchronous: false, modelMatrix: C.Matrix4.clone(modelMat())
+            }));
+            PI.model = cockpitModel();
+        }
+        const p2 = x => String(Math.floor(x)).padStart(2, '0');
+        function piDraw() {
+            const g = PI.cv.getContext('2d'), v = V(), dc = power.dc;
+            g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#000'; g.fillRect(0, 0, PI_W, PI_H);
+            // clock windows: dark LCD, light digits (the clock runs on the hot battery bus, so always)
+            const lcd = (q, txt, small) => {
+                const [cx, cy, cw, ch] = PI_Q.find(o => o.k === q).c;
+                g.fillStyle = '#0c0f0d'; g.fillRect(cx, cy, cw, ch);
+                if (!txt) return;
+                g.fillStyle = '#e4ecd8'; g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.font = 'bold ' + (small ? 40 : 46) + 'px "Courier New", Courier, monospace';
+                g.fillText(txt, cx + cw / 2, cy + ch / 2 + 2);
+            };
+            const now = new Date();
+            const chrS = (CLK.chrAcc + (CLK.chrRun ? (Date.now() - CLK.chr0) : 0)) / 1000;
+            lcd('chr', CLK.chrRun || CLK.chrAcc ? p2(chrS / 60 % 100) + ':' + p2(chrS % 60) : '');
+            lcd('utc', p2(now.getUTCHours()) + ':' + p2(now.getUTCMinutes()) + ':' + p2(now.getUTCSeconds()), true);
+            const etH = CLK.et0 ? (Date.now() - CLK.et0) / 3600e3 : 0;
+            lcd('et', CLK.et0 ? p2(etH % 100) + ':' + p2(etH * 60 % 60) : '');
+            // landing gear: green triangle = down and locked, red UNLK = in transit or not where the lever is
+            {
+                const [cx, cy, cw, ch] = PI_Q.find(o => o.k === 'gear').c;
+                const pos = num(v.gearPosition, 0), tgt = num(v.gearTarget, pos);
+                if (dc) [0, 1, 2].forEach(n => {
+                    const x = cx + cw * (0.17 + n * 0.33), dn = pos < 0.02 && tgt < 0.5, trans = (pos > 0.02 && pos < 0.98) || (pos < 0.5) !== (tgt < 0.5);
+                    if (trans) { g.fillStyle = '#ff3020'; g.font = 'bold 22px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('UNLK', x, cy + 20); }
+                    if (dn) {
+                        g.strokeStyle = '#20f040'; g.fillStyle = 'rgba(32,240,64,0.35)'; g.lineWidth = 4;
+                        g.beginPath(); g.moveTo(x - 22, cy + 42); g.lineTo(x + 22, cy + 42); g.lineTo(x, cy + 76); g.closePath(); g.fill(); g.stroke();
+                    }
+                });
+            }
+            // ISIS: attitude with speed and altitude tapes
+            if (!dc) return;
+            g.save();
+            g.beginPath(); g.rect(0, 0, 256, 256); g.clip();
+            const roll = num(v.aroll, 0) * RAD, pitch = num(v.atilt, 0);
+            g.save(); g.translate(128, 128); g.rotate(roll); g.translate(0, pitch * 4);
+            g.fillStyle = '#2f73c9'; g.fillRect(-400, -800, 800, 800);
+            g.fillStyle = '#7a4a1e'; g.fillRect(-400, 0, 800, 800);
+            g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(-400, 0); g.lineTo(400, 0); g.stroke();
+            g.fillStyle = '#fff'; g.font = 'bold 13px Arial'; g.textBaseline = 'middle';
+            for (let a = -30; a <= 30; a += 5) {
+                if (!a) continue; const y = -a * 4, wd = a % 10 ? 12 : 26;
+                g.beginPath(); g.moveTo(-wd, y); g.lineTo(wd, y); g.stroke();
+                if (!(a % 10)) { g.textAlign = 'right'; g.fillText(String(Math.abs(a)), -wd - 4, y); g.textAlign = 'left'; g.fillText(String(Math.abs(a)), wd + 4, y); }
+            }
+            g.restore();
+            // aircraft symbol
+            g.fillStyle = '#000'; g.strokeStyle = '#ffd400'; g.lineWidth = 4;
+            g.beginPath(); g.moveTo(78, 128); g.lineTo(108, 128); g.lineTo(108, 138); g.stroke();
+            g.beginPath(); g.moveTo(178, 128); g.lineTo(148, 128); g.lineTo(148, 138); g.stroke();
+            g.fillStyle = '#ffd400'; g.fillRect(124, 124, 8, 8);
+            // speed tape (left) and altitude tape (right)
+            const kias = num(v.kias, 0), alt = num(v.altitude, 0);
+            g.fillStyle = 'rgba(70,70,70,0.92)'; g.fillRect(0, 0, 48, 256); g.fillRect(208, 0, 48, 256);
+            g.fillStyle = '#fff'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.font = 'bold 14px Arial'; g.textBaseline = 'middle';
+            for (let sp = Math.floor((kias - 50) / 10) * 10; sp <= kias + 50; sp += 10) {
+                if (sp < 0) continue; const y = 128 - (sp - kias) * 2.6;
+                g.beginPath(); g.moveTo(40, y); g.lineTo(48, y); g.stroke();
+                if (!(sp % 20)) { g.textAlign = 'right'; g.fillText(String(sp), 37, y); }
+            }
+            for (let a = Math.floor((alt - 700) / 100) * 100; a <= alt + 700; a += 100) {
+                const y = 128 - (a - alt) * 0.19;
+                g.beginPath(); g.moveTo(208, y); g.lineTo(a % 500 ? 213 : 218, y); g.stroke();
+                if (!(a % 500)) { g.textAlign = 'left'; g.fillText(String(Math.round(a / 100)).padStart(3, '0'), 221, y); }
+            }
+            g.fillStyle = '#000'; g.fillRect(2, 114, 46, 28); g.fillRect(208, 114, 48, 28);
+            g.strokeStyle = '#ffd400'; g.lineWidth = 2; g.strokeRect(2, 114, 46, 28); g.strokeRect(208, 114, 47, 28);
+            g.fillStyle = '#fff'; g.font = 'bold 17px Arial'; g.textAlign = 'center';
+            g.fillText(String(Math.round(kias)), 25, 129); g.fillText(String(Math.round(alt / 10) * 10), 232, 129);
+            g.restore();
+        }
+        function piTick() {
+            const v = V(), gnd = onGround();
+            if (!gnd && !CLK.et0) CLK.et0 = Date.now();                                      // ET runs from lift-off
+            if (gnd && CLK.et0 && !eOn(0) && !eOn(1)) CLK.et0 = 0;                          // and resets after shutdown
+            const ok = active() && inCockpit() && !!modelMat();
+            if (!ok) { if (PI.prim) PI.prim.show = false; return; }
+            if (!PI.prim || PI.model !== cockpitModel()) {
+                if (PI.prim) { try { G().api.viewer.scene.primitives.remove(PI.prim); } catch (e) { /* ignore */ } PI.prim = null; }
+                piBuild();
+            }
+            CZ().Matrix4.clone(modelMat(), PI.prim.modelMatrix); PI.prim.show = true;
+            const now = performance.now();
+            if (now - PI.t > (FOCUS.on ? 100 : 50)) {
+                PI.t = now; piDraw();
+                const tex = PI.mat && PI.mat._textures && PI.mat._textures.image;
+                if (tex && tex.copyFrom && tex.width === PI_W && tex.height === PI_H) { try { tex.copyFrom({ source: PI.cv }); } catch (e) { PI.mat.uniforms.image = PI.cv; } }
+                else PI.mat.uniforms.image = PI.cv;
+            }
+        }
+        // clock buttons: CHR starts and stops the chrono, RST sets it back to zero
+        HOT.push({ id: 'clkChr', p: piPt(2464, 1247, -14.4058 + 0.007), label: 'CLOCK CHR', act: () => { if (CLK.chrRun) { CLK.chrAcc += Date.now() - CLK.chr0; CLK.chrRun = false; } else { CLK.chr0 = Date.now(); CLK.chrRun = true; } PI.t = 0; },
+            state: () => (CLK.chrRun ? 'RUNNING' : CLK.chrAcc ? 'STOPPED' : '') });
+        HOT.push({ id: 'clkRst', p: piPt(2332, 1236, -14.4058 + 0.007), label: 'CLOCK RST', act: () => { CLK.chrAcc = 0; CLK.chrRun = false; PI.t = 0; }, state: () => '' });
+
+        // ---------------------------------------------------------------- FCU HDG-V/S / TRK-FPA: track mode
+        // With TRK selected, the number in the heading box is a ground track and NAV flies over the line instead of
+        // drifting beside it. The wind is what GeoFS's physics applies: ground velocity minus air velocity. From it the
+        // wind correction angle for the selected course; while the autopilot runs its own update, the heading it reads
+        // is offset by that angle, so it holds the nose into the wind by itself. Engaging the AP in TRK takes over the
+        // present track. (FPA is not simulated: V/S stays V/S.)
+        const TRK = { on: !!opt.trk, wca: 0, fresh: true, info: null, apWas: false };
+        const wrap360 = a => ((a % 360) + 360) % 360, wrap180 = a => wrap360(a + 180) - 180;
+        function trkData() {
+            const i = inst(); if (!i) return null;
+            const gv = i.velocity || (i.rigidBody && i.rigidBody.v_linearVelocity), ad = i.airVelocityDirection, tas = +i.trueAirSpeed;
+            if (!gv || !ad || !isFinite(tas)) return null;
+            const d = { ae: ad[0] * tas, an: ad[1] * tas, ge: +gv[0], gn: +gv[1], hdg: i.htr ? +i.htr[0] : num(V().heading, NaN) };
+            return [d.ae, d.an, d.ge, d.gn, d.hdg].every(isFinite) ? d : null;
+        }
+        const trackOf = d => wrap360(Math.atan2(d.ge, d.gn) / RAD);
+        function trkAngle(course, dt) {          // the correction to fly now (deg, + = nose right of the course)
+            const d = trkData(), ok = TRK.on && d && !onGround() && Math.hypot(d.ae, d.an) > 25 && Math.hypot(d.ge, d.gn) > 25;
+            let want = 0;
+            if (ok) {
+                const c = course * RAD, we = d.ge - d.ae, wn = d.gn - d.an, tas = Math.hypot(d.ae, d.an);
+                const push = we * Math.cos(c) - wn * Math.sin(c);                 // crosswind towards the right of the course
+                want = Math.asin(Math.max(-0.85, Math.min(0.85, -push / tas))) / RAD;
+                TRK.info = { track: trackOf(d), windFrom: wrap360(Math.atan2(we, wn) / RAD + 180), windKt: Math.hypot(we, wn) * 1.9438, wca: want };
+            } else TRK.info = null;
+            const step = 5 * dt;
+            TRK.wca = TRK.fresh ? want : TRK.wca + Math.max(-step, Math.min(step, want - TRK.wca));
+            TRK.fresh = false;
+            return TRK.wca;
+        }
+        function trkHook() {
+            let ap = null; try { ap = G().autopilot; } catch (e) { return; }
+            if (!ap || typeof ap.update !== 'function') return;
+            for (let f = ap.update, d = 0; f && d < 50; d++) { if (f.__kxTrk) return; f = f.__orig; }   // already in the chain
+            const orig = ap.update;
+            const w = function (dt) {
+                if (!ap.on || !TRK.on) { TRK.fresh = true; TRK.wca = 0; return orig.apply(this, arguments); }
+                let undo = null;
+                try {
+                    const a = trkAngle(num(+ap.values.course, 0), Math.max(0, Math.min(0.1, num(+dt, 0.016))));
+                    if (Math.abs(a) > 0.01) {
+                        const v = V(), i = inst(), h = v.heading, h3 = v.heading360, h0 = i && i.htr ? i.htr[0] : null;
+                        if (isFinite(h)) v.heading = h - a;
+                        if (isFinite(h3)) v.heading360 = wrap360(h3 - a);
+                        if (isFinite(h0)) i.htr[0] = h0 - a;
+                        undo = () => { v.heading = h; v.heading360 = h3; if (isFinite(h0)) i.htr[0] = h0; };
+                    }
+                } catch (e) { /* ignore */ }
+                try { return orig.apply(this, arguments); } finally { if (undo) undo(); }
+            };
+            w.__kxTrk = true; w.__orig = orig;
+            ap.update = w;
+        }
+        function trkTick() {
+            trkHook();
+            let ap = null; try { ap = G().autopilot; } catch (e) { /* ignore */ }
+            const on = !!(ap && ap.on);
+            if (on && !TRK.apWas && TRK.on && !onGround()) {           // engaged in TRK: hold the present track
+                const d = trkData();
+                if (d && Math.hypot(d.ge, d.gn) > 25 && typeof ap.setCourse === 'function') { try { ap.setCourse(Math.round(trackOf(d)) % 360 || 360, true); } catch (e) { /* ignore */ } }
+            }
+            TRK.apWas = on;
+        }
+        function trkToggle() { TRK.on = !TRK.on; opt.trk = TRK.on; saveOpt(); TRK.fresh = true; flash(TRK.on ? 'FCU: TRK-FPA' : 'FCU: HDG-V/S'); }
 
         // drawing ---------------------------------------------------------------------------------------------------
         const SC = { W: '#f2f2f2', G: '#1be41b', C: '#28c8ec', A: '#ffa31a', R: '#ff3b30', M: '#ff4dff', D: '#7d8590' };
@@ -2700,13 +3903,17 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             T(12, y0 + 22, 'TAT', 'W', 18); T(70, y0 + 22, sgn(tat), 'G', 20); T(118, y0 + 22, '°C', 'C', 16);
             T(12, y0 + 50, 'SAT', 'W', 18); T(70, y0 + 50, sgn(oat), 'G', 20); T(118, y0 + 50, '°C', 'C', 16);
             const d = new Date(); T(255, y0 + 36, String(d.getUTCHours()).padStart(2, '0'), 'G', 26, 'right'); T(262, y0 + 38, 'H', 'C', 16); T(282, y0 + 36, String(d.getUTCMinutes()).padStart(2, '0'), 'G', 22);
-            const gw = sdFob() + 48700;                   // zero fuel weight 48.7 t plus the fuel on board
+            // zero fuel weight 48.7 t, scaled by the weight factor of GeoFS Physics (its Weight slider), plus the fuel on board
+            let wm = 1; try { const X = null; if (X && isFinite(X.mult) && X.mult > 0) wm = X.mult; } catch (e) { /* ignore */ }
+            const gw = FM.zfw != null ? FM.zfw * 1000 + sdFob() : sdFob() + 48700 * wm;      // ZFW from the MCDU when entered
             T(352, y0 + 36, 'GW', 'W', 18); T(490, y0 + 36, String(Math.round(gw / 100) * 100), 'G', 22, 'right'); T(495, y0 + 38, 'KG', 'C', 14);
         }
         function sdFob() {
             const now = performance.now(), dt = SD.fuT ? Math.min(2, (now - SD.fuT) / 1000) : 0; SD.fuT = now;
             const v = V();
             [0, 1].forEach(k => { const ff = num(v['FF' + (k + 1)], 0); if (eOn(k) && ff > 0) SD.fu[k] += ff / 3600 * dt; });
+            // the Fuel System of GeoFS Flights, when it runs and fuel is switched on there: its fuel on board
+            try { const F = null; if (F && F.enabled && F.kg != null && isFinite(F.kg)) return F.kg; } catch (e) { /* ignore */ }
             return Math.max(0, SD.fob0 - SD.fu[0] - SD.fu[1]);
         }
         const sdEngRun = k => eOn(k) || (S.eng[k].ph === 'start' && n2(k) > 50);
@@ -2907,12 +4114,52 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
             },
             STS({ T }) { T(256, 22, 'STATUS', 'W', 26, 'center'); T(256, 120, 'NORMAL', 'G', 26, 'center'); }
         };
-        function updateLenses() { try { fanTick(); } catch (e) { /* ignore */ } try { sdTick(); } catch (e) { /* ignore */ } updateShader(); }
+        // ---------------------------------------------------------------- performance mode for takeoff and landing
+        // Potato mode, switched by hand: shadows only nearby, no anti-aliasing, coarser terrain, 80 % render resolution
+        // and a slower lower ECAM. Nothing shared with other add-ons.
+        const FOCUS = { on: false, saved: null };
+        function focusTick() {
+            const want = !!opt.potato && active();
+            const doScene = want;
+            if (want === FOCUS.on && doScene === !!FOCUS.saved) return;
+            const sc = G().api.viewer.scene;
+            if (doScene && !FOCUS.saved) {
+                FOCUS.saved = { md: sc.shadowMap ? sc.shadowMap.maximumDistance : null, ms: sc.msaaSamples, sse: sc.globe ? sc.globe.maximumScreenSpaceError : null, res: G().api.viewer.resolutionScale };
+                try { G().api.viewer.resolutionScale = Math.max(0.5, FOCUS.saved.res * 0.8); } catch (e) { /* ignore */ }
+                if (sc.shadowMap && !(sc.shadowMap.maximumDistance <= 300)) sc.shadowMap.maximumDistance = 300;   // shadows stay, only nearby
+                if (sc.msaaSamples > 1) sc.msaaSamples = 1;
+                if (sc.globe && FOCUS.saved.sse != null) sc.globe.maximumScreenSpaceError = FOCUS.saved.sse * 1.5;
+            } else if (!doScene && FOCUS.saved) {
+                const sv = FOCUS.saved;
+                if (sc.shadowMap && sv.md != null) sc.shadowMap.maximumDistance = sv.md;
+                if (sv.ms > 1) sc.msaaSamples = sv.ms;
+                if (sc.globe && sv.sse != null) sc.globe.maximumScreenSpaceError = sv.sse;
+                try { if (sv.res) G().api.viewer.resolutionScale = sv.res; } catch (e) { /* ignore */ }
+                FOCUS.saved = null;
+            }
+            FOCUS.on = want;
+        }
+        function updateLenses() { try { fanTick(); } catch (e) { /* ignore */ } try { focusTick(); } catch (e) { /* ignore */ } try { sdTick(); } catch (e) { /* ignore */ } try { mcTick(); } catch (e) { /* ignore */ } try { piTick(); } catch (e) { /* ignore */ } updateShader(); }
         try { G().api.viewer.scene.preRender.addEventListener(() => { try { updateLenses(); } catch (e) { /* ignore */ } }); } catch (e) {
             const iv = setInterval(() => { try { G().api.viewer.scene.preRender.addEventListener(() => { try { updateLenses(); } catch (x) { /* ignore */ } }); clearInterval(iv); } catch (x) { /* not ready */ } }, 1000);
         }
+        // ---------------------------------------------------------------- potato mode switch (bottom bar)
+        function potatoSet(on) { opt.potato = !!on; saveOpt(); try { W.dispatchEvent(new CustomEvent('a32x-potato')); } catch (e) { /* ignore */ } }
+        (function potatoSwitch() {
+            const css = document.createElement('style');
+            css.textContent = '#a32x-potato.kx-barbtn{width:auto!important;min-width:0!important;max-width:none!important;padding:0 6px!important;background:transparent!important}' +
+                '#a32x-potato .p-t{position:relative;display:block;width:34px;height:20px;border-radius:10px;background:#c7c7cc;transition:background .2s}' +
+                '#a32x-potato .p-k{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .2s}' +
+                '#a32x-potato.p-on .p-t{background:#34c759}#a32x-potato.p-on .p-k{left:16px}';
+            document.head.appendChild(css);
+            const sw = KX.barButton({ id: 'a32x-potato', order: 6.5, title: 'Potato mode', icon: '<span class="p-t"><span class="p-k"></span></span>', onClick: () => potatoSet(!opt.potato) });
+            const paint = () => { sw.classList.toggle('p-on', !!opt.potato); sw.title = 'Potato mode: ' + (opt.potato ? 'ON' : 'OFF'); };
+            W.addEventListener('a32x-potato', paint); paint();
+        })();
         W.__kxA320Sys = { S, power, opt };
     })();
+
+
 
 
 
@@ -2922,7 +4169,7 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
     (function wait(t0) {
         const g = W.geofs;
         if (g && g.aircraft && g.aircraft.instance && g.api && g.api.viewer) { setTimeout(start, 1500); return; }
-        if (Date.now() - t0 > 120000) { console.warn('[A320n Cockpit] GeoFS not found'); return; }
+        if (Date.now() - t0 > 120000) { console.warn('[A32x Pro] GeoFS not found'); return; }
         setTimeout(() => wait(t0), 250);
     })(Date.now());
 })();
